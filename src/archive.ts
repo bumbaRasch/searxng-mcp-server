@@ -9,10 +9,12 @@
 
 import { isRecord } from './categories/shared.js';
 import { FetchError } from './fetch.js';
-import type { FetchLike } from './http.js';
+import { readCapped, type FetchLike } from './http.js';
 
 const AVAILABILITY_ENDPOINT = 'https://archive.org/wayback/available';
 const AVAILABILITY_TIMEOUT_MS = 10_000;
+/** The availability answer is a tiny JSON object; anything bigger is not it. */
+const AVAILABILITY_MAX_BYTES = 64 * 1024;
 
 const GUARD_REFUSAL = /Refusing to fetch|private or reserved|not allowed|Blocked private address/i;
 
@@ -72,7 +74,7 @@ export async function findArchivedSnapshot(
       await response.body?.cancel().catch(() => undefined);
       return undefined;
     }
-    return closestSnapshotUrl(JSON.parse(await response.text()));
+    return closestSnapshotUrl(JSON.parse(await readCapped(response, AVAILABILITY_MAX_BYTES)));
   } catch {
     // No snapshot answer = no fallback; the original error stands.
     return undefined;

@@ -357,6 +357,20 @@ describe('assertHttpBindSafety (effective transport)', () => {
     ).not.toThrow();
     expect(() => assertHttpBindSafety('stdio', { ...makeConfig(), host: '0.0.0.0' })).not.toThrow();
   });
+
+  it('warns when a remote bind has no Host allowlist, and only then', () => {
+    const warnings: string[] = [];
+    const warn = (message: string): void => {
+      warnings.push(message);
+    };
+    const exposed = { ...makeConfig(), host: '0.0.0.0', authToken: 't' };
+    assertHttpBindSafety('http', exposed, warn);
+    expect(warnings.join()).toMatch(/SEARXNG_ALLOWED_HOSTS/);
+    warnings.length = 0;
+    assertHttpBindSafety('http', { ...exposed, allowedHosts: ['mcp.example.com'] }, warn);
+    assertHttpBindSafety('http', { ...makeConfig(), host: '127.0.0.1' }, warn);
+    expect(warnings).toEqual([]);
+  });
 });
 
 describe('SEARXNG_URLS / SEARXNG_CACHE_TTL_MS (B6)', () => {

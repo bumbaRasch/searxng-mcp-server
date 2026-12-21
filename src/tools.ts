@@ -114,12 +114,17 @@ function withUntrustedSuffix(description: string): string {
 
 function createCategoryHandler<Args, Response>(
   errorLabel: string,
-  run: (config: Config, args: Args, deps: ToolDeps) => Promise<Response>,
+  run: (config: Config, args: Args, deps: ToolDeps, signal?: AbortSignal) => Promise<Response>,
   render: (response: Response, args: Args) => string,
 ) {
-  return async (config: Config, args: Args, deps: ToolDeps = {}): Promise<ToolResult<Response>> => {
+  return async (
+    config: Config,
+    args: Args,
+    deps: ToolDeps = {},
+    signal?: AbortSignal,
+  ): Promise<ToolResult<Response>> => {
     try {
-      const response = await run(config, args, deps);
+      const response = await run(config, args, deps, signal);
       return {
         content: [{ type: 'text', text: render(response, args) }],
         structuredContent: sanitizeStructured(response),
@@ -227,13 +232,14 @@ export async function handleFetch(
 
 export const handleCrawl = createCategoryHandler<CrawlInput, CrawlResponse>(
   'crawl_site failed',
-  (config, args, deps) =>
+  (config, args, deps, signal) =>
     crawlSite(config, args.url, {
       maxPages: args.max_pages,
       fetchImpl: deps.fetchImpl,
       lookup: deps.lookup,
       refs: deps.refs ?? sharedRefs,
       store: deps.pages ?? sharedPages,
+      signal,
     }),
   formatCrawl,
 );
@@ -242,7 +248,7 @@ export const handleCrawl = createCategoryHandler<CrawlInput, CrawlResponse>(
  * negotiated client, inline run otherwise. NO client-side sampling — Sampling
  * is deprecated in the 2026-07-28 revision; synthesis is server-side only. */
 export interface DeepSearchToolContext {
-  mcpReq?: { envelope?: unknown };
+  mcpReq?: { envelope?: unknown; signal?: AbortSignal };
 }
 
 export async function handleDeepSearch(
@@ -269,7 +275,8 @@ export async function handleDeepSearch(
 
   const inline = async (): Promise<ToolResult<DeepSearchDossier>> => {
     try {
-      const dossier = await run({});
+      // Inline runs stop with the request (client disconnect or cancellation).
+      const dossier = await run({ signal: ctx?.mcpReq?.signal });
       return {
         content: [{ type: 'text', text: formatDeepSearch(dossier) }],
         structuredContent: sanitizeStructured(dossier),
@@ -381,6 +388,7 @@ async function fetchTopPages(
   fetchTop: number,
   maxChars: number | undefined,
   deps: ToolDeps,
+  signal?: AbortSignal,
 ): Promise<FetchedPage[]> {
   return Promise.all(
     results.slice(0, fetchTop).map(async (result): Promise<FetchedPage> => {
@@ -390,6 +398,7 @@ async function fetchTopPages(
           maxChars,
           fetchImpl: deps.fetchImpl,
           lookup: deps.lookup,
+          signal,
         });
         const entry: FetchedPage = {
           ref,
@@ -413,13 +422,13 @@ export const handleSearchAndFetch = createCategoryHandler<
   SearchAndFetchResponse
 >(
   'search_and_fetch failed',
-  (config, args, deps) =>
+  (config, args, deps, signal) =>
     search(config, toSearchParams(args), {
       fetchImpl: deps.fetchImpl,
       cache: deps.cache,
       refs: deps.refs ?? sharedRefs,
     }).then((response) =>
-      fetchTopPages(config, response.results, args.fetch_top, args.max_chars, deps).then(
+      fetchTopPages(config, response.results, args.fetch_top, args.max_chars, deps, signal).then(
         (pages) => ({ ...response, pages }),
       ),
     ),
@@ -529,7 +538,7 @@ export function registerTools(server: McpServer, config: Config, deps: ToolDeps 
     },
     (args, ctx) =>
       runWithTraceContext(ctx?.mcpReq?.envelope, async () =>
-        handleSearchAndFetch(config, args, effectiveDeps),
+        handleSearchAndFetch(config, args, effectiveDeps, ctx?.mcpReq?.signal),
       ),
   );
 
@@ -601,7 +610,7 @@ export function registerTools(server: McpServer, config: Config, deps: ToolDeps 
     },
     (args, ctx) =>
       runWithTraceContext(ctx?.mcpReq?.envelope, async () =>
-        handleCrawl(config, args, effectiveDeps),
+        handleCrawl(config, args, effectiveDeps, ctx?.mcpReq?.signal),
       ),
   );
 

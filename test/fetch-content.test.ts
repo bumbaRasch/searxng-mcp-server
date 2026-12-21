@@ -111,6 +111,20 @@ describe('fetchContent', () => {
     ).rejects.toThrow(/timed out after 5 ms/i);
   });
 
+  it('stops when the caller cancels, reported as cancellation not timeout', async () => {
+    const fetchImpl = ((_url: unknown, init?: RequestInit) =>
+      new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+      })) as unknown as FetchLike;
+    const caller = new AbortController();
+    const pending = fetchContent(config, 'https://example.test/slow', {
+      fetchImpl,
+      signal: caller.signal,
+    });
+    setTimeout(() => caller.abort(), 5);
+    await expect(pending).rejects.toThrow(/Cancelled while fetching/);
+  });
+
   it('rejects an https→http redirect downgrade', async () => {
     const fetchImpl = asFetchLike(
       async () =>

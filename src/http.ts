@@ -44,5 +44,17 @@ export async function readCapped(response: HttpResponseLike, limit: number): Pro
       chunks.push(value);
     }
   }
-  return new TextDecoder('utf-8', { fatal: false }).decode(Buffer.concat(chunks));
+  return decoderFor(response).decode(Buffer.concat(chunks));
+}
+
+const CHARSET = /;\s*charset\s*=\s*"?([\w.:-]+)/i;
+
+/** Honors the Content-Type charset (windows-1251, Shift_JIS, …); unknown → UTF-8. */
+function decoderFor(response: HttpResponseLike): TextDecoder {
+  const label = CHARSET.exec(response.headers.get('content-type') ?? '')?.[1];
+  try {
+    return new TextDecoder(label ?? 'utf-8');
+  } catch {
+    return new TextDecoder('utf-8');
+  }
 }

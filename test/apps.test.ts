@@ -67,6 +67,8 @@ describe('registerApps', () => {
     // Links and media sources are protocol-checked before assignment.
     expect(html).toContain('safeUrl');
     expect(html).toContain("'http:' || url.protocol === 'https:'");
+    // Only the host frame may talk to the gallery (both listeners).
+    expect(html.match(/event\.source !== window\.parent/g)).toHaveLength(2);
   });
 });
 

@@ -236,6 +236,24 @@ describe('mapSearchResponse', () => {
     expect(res.results[0]?.content.endsWith('…')).toBe(true);
   });
 
+  it('caps oversized title, url and engine on web results', () => {
+    const res = mapSearchResponse(
+      {
+        results: [
+          {
+            title: 't'.repeat(2000),
+            url: `https://big.test/${'p'.repeat(2000)}`,
+            engine: 'e'.repeat(2000),
+          },
+        ],
+      },
+      10,
+    );
+    expect(res.results[0]?.title).toHaveLength(500);
+    expect(res.results[0]?.url).toHaveLength(1000);
+    expect(res.results[0]?.engine).toHaveLength(500);
+  });
+
   it('drops web results without a usable URL', () => {
     const mapped = mapSearchResponse(
       {

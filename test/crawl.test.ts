@@ -90,6 +90,16 @@ describe('PageStore', () => {
     expect(store.get('https://site.test/a')).toBeDefined();
     expect(store.get('https://site.test/b')).toBeUndefined();
   });
+
+  it('expires entries after the TTL, even ones read recently', () => {
+    let now = 0;
+    const store = new PageStore(4, 1_000, () => now);
+    store.put(storedPage('https://site.test/a'));
+    now = 999;
+    expect(store.get('https://site.test/a')).toBeDefined();
+    now = 1_000;
+    expect(store.get('https://site.test/a')).toBeUndefined();
+  });
 });
 
 const HTML = (title: string, body: string): string =>
@@ -187,6 +197,26 @@ describe('crawlSite', () => {
     });
     expect(result.isError).toBeUndefined();
     expect(pageFetches).toBe(fetchesAfterCrawl);
+  });
+
+  it('stores more than the read window and follows links past it', async () => {
+    const small = makeConfig({ maxChars: 200 });
+    const filler = 'lorem ipsum dolor sit amet '.repeat(40);
+    const longSite = asFetchLike(async (url: string) => {
+      if (url.endsWith('/robots.txt')) return new Response('', { status: 404 });
+      if (url === 'https://site.test/')
+        return htmlPage(HTML('Long', `${filler}<a href="/late">late link</a>`));
+      return htmlPage(HTML('Late', 'tail page'));
+    });
+    const store = new PageStore();
+    const response = await crawlSite(small, 'https://site.test/', {
+      maxPages: 5,
+      fetchImpl: longSite,
+      refs: new RefRegistry(),
+      store,
+    });
+    expect(response.pages.map((page) => page.url)).toContain('https://site.test/late');
+    expect(store.get('https://site.test/')?.content.length).toBeGreaterThan(200);
   });
 
   it('refuses a robots-disallowed seed', async () => {

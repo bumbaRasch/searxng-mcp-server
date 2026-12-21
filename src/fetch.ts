@@ -21,6 +21,8 @@ interface FetchOptions {
   lookup?: LookupAll | undefined;
   /** Crawled-page store: a hit serves the content without network (Stage 3). */
   store?: PageStore | undefined;
+  /** Caller cancellation (client disconnect, tasks/cancel); joins the timeout. */
+  signal?: AbortSignal | undefined;
 }
 
 export const MAX_REDIRECTS = 5;
@@ -200,7 +202,7 @@ export async function fetchContent(
       }
       const response = await fetchImpl(url.toString(), {
         redirect: 'manual',
-        signal: controller.signal,
+        signal: opts.signal ? AbortSignal.any([controller.signal, opts.signal]) : controller.signal,
         headers: {
           'User-Agent': config.userAgent,
           Accept: 'text/html,application/xhtml+xml,application/pdf',
@@ -279,6 +281,8 @@ export async function fetchContent(
     }
     throw new FetchError(`Too many redirects (max ${MAX_REDIRECTS}).`);
   } catch (error) {
+    if (opts.signal?.aborted)
+      throw new FetchError(`Cancelled while fetching ${rawUrl}.`, { cause: error });
     if (controller.signal.aborted) {
       throw new FetchError(`Timed out after ${timeoutMs} ms while fetching ${rawUrl}.`, {
         cause: error,

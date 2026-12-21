@@ -21,6 +21,11 @@ const SNIPPET_CHARS = 200;
 const MAX_LINKS_PER_PAGE = 200;
 /** Store bound: pages kept for later fetch_content reads. */
 const MAX_STORED_PAGES = 256;
+/** Stored pages expire so later reads never serve stale content indefinitely. */
+const STORED_PAGE_TTL_MS = 10 * 60_000;
+/** Per-page store cap: well above the default read window, so ref:N reads can
+ * page through with offset, yet bounded (256 pages × this) in memory. */
+const STORED_PAGE_CHARS = 200_000;
 const ROBOTS_MAX_CHARS = 20_000;
 
 /** Bounded store of crawled page content, keyed by the requested URL. */
@@ -33,9 +38,13 @@ export interface StoredPage {
 }
 
 export class PageStore {
-  private readonly entries = new Map<string, StoredPage>();
+  private readonly entries = new Map<string, { page: StoredPage; storedAt: number }>();
 
-  constructor(private readonly maxEntries: number = MAX_STORED_PAGES) {}
+  constructor(
+    private readonly maxEntries: number = MAX_STORED_PAGES,
+    private readonly ttlMs: number = STORED_PAGE_TTL_MS,
+    private readonly now: () => number = Date.now,
+  ) {}
 
   put(page: StoredPage): void {
     this.entries.delete(page.requestedUrl);
@@ -43,16 +52,17 @@ export class PageStore {
       const oldest = this.entries.keys().next();
       if (!oldest.done) this.entries.delete(oldest.value);
     }
-    this.entries.set(page.requestedUrl, page);
+    this.entries.set(page.requestedUrl, { page, storedAt: this.now() });
   }
 
   get(url: string): StoredPage | undefined {
     const entry = this.entries.get(url);
     if (entry === undefined) return undefined;
-    // Refresh recency on hit.
     this.entries.delete(url);
+    if (this.now() - entry.storedAt >= this.ttlMs) return undefined;
+    // Refresh recency (not age) on hit.
     this.entries.set(url, entry);
-    return entry;
+    return entry.page;
   }
 }
 
@@ -122,6 +132,7 @@ export interface CrawlOptions {
   lookup?: LookupAll | undefined;
   refs: RefRegistry;
   store: PageStore;
+  signal?: AbortSignal | undefined;
 }
 
 async function loadRobotsPolicy(
@@ -182,13 +193,19 @@ export async function crawlSite(
   const seen = new Set<string>([seed]);
   const queue: string[] = [seed];
   const pages: CrawlResponse['pages'] = [];
-  while (queue.length > 0 && pages.length < opts.maxPages) {
+  while (queue.length > 0 && pages.length < opts.maxPages && opts.signal?.aborted !== true) {
     const url = queue.shift();
     if (url === undefined) break;
     if (!robots.allows(url)) continue;
     let page;
     try {
-      page = await fetchContent(config, url, { fetchImpl: opts.fetchImpl, lookup: opts.lookup });
+      // Store more than one read window, and scan links past the reader's cap.
+      page = await fetchContent(config, url, {
+        maxChars: Math.max(config.maxChars, STORED_PAGE_CHARS),
+        fetchImpl: opts.fetchImpl,
+        lookup: opts.lookup,
+        signal: opts.signal,
+      });
     } catch {
       // A dead page contributes nothing to the manifest; the crawl continues.
       continue;
