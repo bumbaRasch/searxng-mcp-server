@@ -10,6 +10,7 @@ import { traceHeaders } from './otel.js';
 import type { FetchResult } from './schemas/fetch.js';
 import { assertUrlAllowed, createGuardedDispatcher, type LookupAll } from './ssrf.js';
 import type { PageStore } from './crawl.js';
+import type { Agent } from 'undici';
 
 interface FetchOptions {
   maxChars?: number | undefined;
@@ -21,11 +22,32 @@ interface FetchOptions {
   lookup?: LookupAll | undefined;
   /** Crawled-page store: a hit serves the content without network (Stage 3). */
   store?: PageStore | undefined;
+  /** Shared guarded dispatcher (see withGuardedDispatcher); owned and closed by the caller.
+   * Must come from the same config.allowPrivateHosts/lookup as this call. */
+  dispatcher?: Agent | undefined;
   /** Caller cancellation (client disconnect, tasks/cancel); joins the timeout. */
   signal?: AbortSignal | undefined;
 }
 
 export const MAX_REDIRECTS = 5;
+
+/** Runs `run` with one SSRF-guarded dispatcher so a crawl / deep_search run /
+ * search_and_fetch call reuses keep-alive connections, then closes it. */
+export async function withGuardedDispatcher<T>(
+  config: Pick<Config, 'allowPrivateHosts'>,
+  lookup: LookupAll | undefined,
+  run: (dispatcher: Agent) => Promise<T>,
+): Promise<T> {
+  const dispatcher = createGuardedDispatcher({
+    allowPrivateHosts: config.allowPrivateHosts,
+    ...(lookup ? { lookup } : {}),
+  });
+  try {
+    return await run(dispatcher);
+  } finally {
+    await dispatcher.close().catch(() => undefined);
+  }
+}
 
 export interface HeadingRef {
   text: string;
@@ -179,10 +201,9 @@ export async function fetchContent(
   const lookupOpts = opts.lookup ? { lookup: opts.lookup } : {};
   // Pre-validation and the dispatcher share the same guarded lookup, so both
   // see the same addresses (anti-rebind).
-  const dispatcher = createGuardedDispatcher({
-    allowPrivateHosts: config.allowPrivateHosts,
-    ...lookupOpts,
-  });
+  const dispatcher =
+    opts.dispatcher ??
+    createGuardedDispatcher({ allowPrivateHosts: config.allowPrivateHosts, ...lookupOpts });
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -293,6 +314,6 @@ export async function fetchContent(
     throw error;
   } finally {
     clearTimeout(timer);
-    await dispatcher.close().catch(() => undefined);
+    if (opts.dispatcher === undefined) await dispatcher.close().catch(() => undefined);
   }
 }

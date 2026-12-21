@@ -11,7 +11,7 @@ import type { Config } from './config.js';
 import { crawlSite, sharedPages, type PageStore } from './crawl.js';
 import { deepSearch, DeepSearchCancelled, type DeepSearchDossier } from './deep-search.js';
 import { runDoctor } from './doctor.js';
-import { fetchContent } from './fetch.js';
+import { fetchContent, withGuardedDispatcher } from './fetch.js';
 import { isDeadLinkError, findArchivedSnapshot } from './archive.js';
 import {
   formatCategoryResults,
@@ -390,30 +390,33 @@ async function fetchTopPages(
   deps: ToolDeps,
   signal?: AbortSignal,
 ): Promise<FetchedPage[]> {
-  return Promise.all(
-    results.slice(0, fetchTop).map(async (result): Promise<FetchedPage> => {
-      const ref = result.ref ?? (deps.refs ?? sharedRefs).assign(result.url);
-      try {
-        const page = await fetchContent(config, result.url, {
-          maxChars,
-          fetchImpl: deps.fetchImpl,
-          lookup: deps.lookup,
-          signal,
-        });
-        const entry: FetchedPage = {
-          ref,
-          url: result.url,
-          finalUrl: page.finalUrl,
-          content: page.content,
-          truncated: page.truncated,
-        };
-        if (page.title !== undefined) entry.title = page.title;
-        return entry;
-      } catch (error) {
-        const detail = error instanceof Error ? error.message : String(error);
-        return { ref, url: result.url, error: detail };
-      }
-    }),
+  return withGuardedDispatcher(config, deps.lookup, (dispatcher) =>
+    Promise.all(
+      results.slice(0, fetchTop).map(async (result): Promise<FetchedPage> => {
+        const ref = result.ref ?? (deps.refs ?? sharedRefs).assign(result.url);
+        try {
+          const page = await fetchContent(config, result.url, {
+            maxChars,
+            fetchImpl: deps.fetchImpl,
+            lookup: deps.lookup,
+            signal,
+            dispatcher,
+          });
+          const entry: FetchedPage = {
+            ref,
+            url: result.url,
+            finalUrl: page.finalUrl,
+            content: page.content,
+            truncated: page.truncated,
+          };
+          if (page.title !== undefined) entry.title = page.title;
+          return entry;
+        } catch (error) {
+          const detail = error instanceof Error ? error.message : String(error);
+          return { ref, url: result.url, error: detail };
+        }
+      }),
+    ),
   );
 }
 

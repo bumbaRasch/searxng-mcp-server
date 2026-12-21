@@ -4,6 +4,7 @@ import {
   fetchContent,
   FetchError,
   MAX_REDIRECTS,
+  withGuardedDispatcher,
   scanHeadings,
   sliceSection,
 } from '../src/fetch.js';
@@ -832,5 +833,21 @@ describe('fetch offset schema', () => {
     expect(
       fetchOutput.safeParse({ ...base, headings: [{ text: 'A', offset: 0, level: 7 }] }).success,
     ).toBe(false);
+  });
+});
+
+describe('shared dispatcher', () => {
+  it('reuses a caller-owned dispatcher across calls and leaves it open', async () => {
+    const seen: unknown[] = [];
+    const fetchImpl = asFetchLike(async (_url: string, init?: { dispatcher?: unknown }) => {
+      seen.push(init?.dispatcher);
+      return new Response(HTML_PAGE, { status: 200, headers: { 'content-type': 'text/html' } });
+    });
+    await withGuardedDispatcher(config, undefined, async (dispatcher) => {
+      await fetchContent(config, 'https://example.test/a', { fetchImpl, dispatcher });
+      await fetchContent(config, 'https://example.test/b', { fetchImpl, dispatcher });
+      expect(seen).toEqual([dispatcher, dispatcher]);
+      expect(dispatcher.closed).toBe(false);
+    });
   });
 });
