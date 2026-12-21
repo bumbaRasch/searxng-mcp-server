@@ -54,24 +54,24 @@
     "inspector": "npx -y @modelcontextprotocol/inspector node dist/index.js"
   },
   "dependencies": {
-    "@modelcontextprotocol/node": "^2.0.0",
+    "@modelcontextprotocol/node": "^2.1.3",
     "@modelcontextprotocol/server": "^2.0.0",
     "@mozilla/readability": "^0.6.0",
-    "linkedom": "^0.18.14",
-    "turndown": "^7.2.4",
-    "undici": "^8.12.3",
+    "linkedom": "^0.18.15",
+    "turndown": "^7.2.5",
+    "undici": "^8.14.1",
     "unpdf": "^1.9.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@modelcontextprotocol/client": "^2.0.0",
-    "@types/node": "^26.6.5",
+    "@types/node": "^26.6.12",
     "@types/turndown": "^5.0.6",
-    "@vitest/coverage-v8": "^5.0.5",
-    "oxlint": "^1.94.0",
-    "oxlint-tsgolint": "^7.0.2007",
-    "prettier": "^3.9.10",
-    "typescript": "^7.0.2",
-    "vitest": "^5.0.5"
+    "@vitest/coverage-v8": "^5.1.2",
+    "oxlint": "^1.98.0",
+    "oxlint-tsgolint": "^7.1.2000",
+    "prettier": "^3.10.3",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
   }
 }
