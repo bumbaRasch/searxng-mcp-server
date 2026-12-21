@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **unpdf 1.9 → 3.1** — `src/pdf.ts` needed no API changes (extractText/getDocumentProxy/getMeta unchanged). unpdf documents Node 24+ support.
 - **Dependencies** — patch/minor bumps, transitive `hono`/`@hono/node-server`/`css-what` refreshed (`pnpm audit --prod` clean), MCP SDK 2.3.1 → 2.6.0 (tasks `CreateTaskResult` passthrough re-verified).
 - **Release workflow can be re-run** — `release.yml` skips `npm publish` when the version is already on npm, waits up to 10 min for npm to make the new version visible before publishing to the MCP Registry (v1.1.0 failed because the registry step ran too early), and skips creating the GitHub Release when one already exists.
 - **Renovate groups `oxlint` with `oxlint-tsgolint`** — both are bumped in one PR, since a new oxlint can enable rules only the matching tsgolint knows (oxlint 1.94.0 with tsgolint 7.0.2004 panicked with "unknown rule"). Now at oxlint 1.94.0 / oxlint-tsgolint 7.0.2007.
