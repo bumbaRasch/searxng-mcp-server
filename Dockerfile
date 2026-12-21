@@ -13,10 +13,12 @@ COPY . .
 RUN pnpm build && pnpm prune --prod
 
 FROM docker.io/library/node:24-slim
+LABEL org.opencontainers.image.source="https://github.com/bumbaRasch/searxng-mcp-server"
 WORKDIR /app
 ENV NODE_ENV=production
 COPY --from=build /app/package.json /app/pnpm-lock.yaml ./
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
+USER node
 EXPOSE 3000
 ENTRYPOINT ["node", "dist/index.js"]
