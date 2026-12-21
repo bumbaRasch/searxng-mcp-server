@@ -54,7 +54,7 @@ async function searchIteration(
   return search(
     config,
     { query, pageno, maxResults: opts.maxResults, rerank: true },
-    { fetchImpl: opts.fetchImpl, cache: opts.cache, refs: opts.refs },
+    { fetchImpl: opts.fetchImpl, cache: opts.cache, refs: opts.refs, signal: opts.signal },
   );
 }
 
@@ -148,6 +148,7 @@ export async function deepSearch(
     try {
       response = await searchIteration(config, query, iteration, opts);
     } catch (error) {
+      if (opts.signal?.aborted) throw new DeepSearchCancelled();
       if (error instanceof SearxngError && iteration > 1) break; // later pages exhausted
       throw error;
     }

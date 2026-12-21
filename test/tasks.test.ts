@@ -58,7 +58,7 @@ describe('TaskStore', () => {
     expect(store.get(record.taskId)?.error).toEqual({ code: -32603, message: 'boom' });
   });
 
-  it('expires non-terminal tasks after their TTL; terminal tasks survive', () => {
+  it('expires tasks after their TTL, terminal ones included', () => {
     let now = 1_000_000;
     const store = new TaskStore(600_000, 500, 64, () => now);
     const working = store.create('w');
@@ -66,7 +66,7 @@ describe('TaskStore', () => {
     store.complete(done.taskId, { content: [] });
     now += 600_001;
     expect(store.get(working.taskId)).toBeUndefined();
-    expect(store.get(done.taskId)?.status).toBe('completed');
+    expect(store.get(done.taskId)).toBeUndefined();
   });
 
   it('evicts the oldest task beyond the bound', () => {

@@ -90,11 +90,7 @@ export class TaskStore {
   get(taskId: string): TaskRecord | undefined {
     const record = this.entries.get(taskId);
     if (record === undefined) return undefined;
-    if (
-      record.ttlMs !== null &&
-      this.now() >= Date.parse(record.createdAt) + record.ttlMs &&
-      !TERMINAL.includes(record.status)
-    ) {
+    if (this.expired(record, this.now())) {
       this.drop(taskId);
       return undefined;
     }
@@ -148,17 +144,16 @@ export class TaskStore {
     this.controllers.delete(taskId);
   }
 
-  /** Drops TTL-expired non-terminal tasks so the store cannot leak. */
+  /** ttlMs counts from creation for every status, terminal included (ext-tasks spec). */
+  private expired(record: TaskRecord, now: number): boolean {
+    return record.ttlMs !== null && now >= Date.parse(record.createdAt) + record.ttlMs;
+  }
+
+  /** Drops TTL-expired tasks so the store cannot leak. */
   private prune(): void {
     const now = this.now();
     for (const [taskId, record] of this.entries) {
-      if (
-        !TERMINAL.includes(record.status) &&
-        record.ttlMs !== null &&
-        now >= Date.parse(record.createdAt) + record.ttlMs
-      ) {
-        this.drop(taskId);
-      }
+      if (this.expired(record, now)) this.drop(taskId);
     }
   }
 }

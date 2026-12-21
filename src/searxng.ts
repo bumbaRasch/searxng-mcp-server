@@ -47,6 +47,8 @@ export interface ClientOptions {
   cache?: TtlCache<unknown> | undefined;
   /** Ref registry for citation refs on search results (Stage 1); absent → no refs. */
   refs?: RefRegistry | undefined;
+  /** Caller cancellation: aborts the in-flight request and stops failover. */
+  signal?: AbortSignal | undefined;
 }
 
 export class SearxngError extends Error {
@@ -201,6 +203,7 @@ function failoverStatus(status: number): boolean {
  * error wording, optional extra headers, and the injectable seams. */
 export interface InstanceRequest {
   fetchImpl?: FetchLike | undefined;
+  signal?: AbortSignal | undefined;
   /** Extra headers merged over the shared instance headers. */
   headers?: Record<string, string> | undefined;
   explainStatus: ExplainStatus;
@@ -212,7 +215,7 @@ export interface InstanceRequest {
 async function fetchInstanceBody(
   config: Config,
   url: string,
-  opts: Pick<InstanceRequest, 'fetchImpl' | 'headers' | 'explainStatus'>,
+  opts: Pick<InstanceRequest, 'fetchImpl' | 'headers' | 'explainStatus' | 'signal'>,
 ): Promise<string> {
   // Cast bridges @types/node's vendored RequestInit and undici's own types
   // (two structural copies of the same dispatcher interface).
@@ -221,21 +224,34 @@ async function fetchInstanceBody(
   const base = origin(url);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), config.searxngTimeoutMs);
+  const signal =
+    opts.signal === undefined
+      ? controller.signal
+      : AbortSignal.any([controller.signal, opts.signal]);
+  /** Caller cancellation is final (not retryable); our own abort is a failover-able timeout. */
+  const abortError = (error: unknown): SearxngError | undefined => {
+    if (opts.signal?.aborted === true) {
+      return new SearxngError('SearXNG request cancelled.', { cause: error });
+    }
+    if (controller.signal.aborted) {
+      return new SearxngError(`SearXNG timed out after ${config.searxngTimeoutMs} ms.`, {
+        cause: error,
+        retryable: true,
+      });
+    }
+    return undefined;
+  };
   try {
     let response: Awaited<ReturnType<FetchLike>>;
     try {
       response = await fetchImpl(url, {
         headers: { ...instanceHeaders(config), ...opts.headers },
-        signal: controller.signal,
+        signal,
         redirect: 'manual',
       });
     } catch (error) {
-      if (controller.signal.aborted) {
-        throw new SearxngError(`SearXNG timed out after ${config.searxngTimeoutMs} ms.`, {
-          cause: error,
-          retryable: true,
-        });
-      }
+      const aborted = abortError(error);
+      if (aborted !== undefined) throw aborted;
       throw new SearxngError(
         `Could not reach SearXNG at ${base}. Is the container running and is SEARXNG_URL correct?`,
         { cause: error, retryable: true },
@@ -259,12 +275,8 @@ async function fetchInstanceBody(
     try {
       return await readCapped(response, config.maxResponseBytes);
     } catch (error) {
-      if (controller.signal.aborted) {
-        throw new SearxngError(`SearXNG timed out after ${config.searxngTimeoutMs} ms.`, {
-          cause: error,
-          retryable: true,
-        });
-      }
+      const aborted = abortError(error);
+      if (aborted !== undefined) throw aborted;
       throw new SearxngError(
         error instanceof Error ? error.message : 'SearXNG response could not be read.',
         { cause: error },
@@ -318,6 +330,7 @@ async function fetchSearchJson(config: Config, params: SearchParams, opts: Clien
     () =>
       fetchWithFailover(config, (base) => searchUrl(base, params, config.searxngTimeoutMs), {
         fetchImpl: opts.fetchImpl,
+        signal: opts.signal,
         explainStatus: SEARCH_EXPLAIN,
         explainBadJson:
           'SearXNG returned a non-JSON response. Ensure format=json is enabled in settings.yml.',
@@ -335,6 +348,7 @@ export async function probeInstanceJson(
 ): Promise<unknown> {
   return fetchInstanceJson(config, `${config.searxngUrl}${path}`, {
     fetchImpl: opts.fetchImpl,
+    signal: opts.signal,
     explainStatus: (status) => `SearXNG probe failed with HTTP ${status}.`,
     explainBadJson: 'SearXNG probe returned a non-JSON response.',
   });
@@ -353,6 +367,7 @@ async function fetchSearchHtml(config: Config, params: SearchParams, opts: Clien
     htmlSearchUrl(config.searxngUrl, params, config.searxngTimeoutMs),
     {
       fetchImpl: opts.fetchImpl,
+      signal: opts.signal,
       headers: { Accept: 'text/html' },
       explainStatus: SEARCH_EXPLAIN,
     },
@@ -556,6 +571,7 @@ async function fetchConfigJson(config: Config, opts: ClientOptions = {}): Promis
     fetchWithFailover(config, (base) => `${base}/config`, {
       ...CONFIG_REQUEST,
       fetchImpl: opts.fetchImpl,
+      signal: opts.signal,
     }),
   );
 }
@@ -568,7 +584,11 @@ async function fetchInstanceConfig(
   opts: ClientOptions,
 ): Promise<unknown> {
   return cached(opts.cache, 'GET', `${base}/config`, () =>
-    fetchInstanceJson(config, `${base}/config`, { ...CONFIG_REQUEST, fetchImpl: opts.fetchImpl }),
+    fetchInstanceJson(config, `${base}/config`, {
+      ...CONFIG_REQUEST,
+      fetchImpl: opts.fetchImpl,
+      signal: opts.signal,
+    }),
   );
 }
 

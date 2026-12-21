@@ -53,8 +53,9 @@ function freshness(publishedDate: string | undefined, now: number): number {
   let stamp = Date.parse(publishedDate);
   if (Number.isNaN(stamp)) stamp = Date.parse(publishedDate.slice(0, 10));
   if (Number.isNaN(stamp)) return 0;
-  const ageDays = Math.max(0, (now - stamp) / 86_400_000);
-  return Math.max(0, 1 - ageDays / FRESHNESS_HORIZON_DAYS);
+  const ageDays = (now - stamp) / 86_400_000;
+  if (ageDays < -1) return 0; // future-dated beyond a day of timezone skew: untrustworthy, same as unknown
+  return Math.max(0, 1 - Math.max(0, ageDays) / FRESHNESS_HORIZON_DAYS);
 }
 
 function domainBoostOf(hostname: string, boostDomains: string[]): number {

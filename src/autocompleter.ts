@@ -56,6 +56,7 @@ export async function autocomplete(
   const raw = await cached(opts.cache, 'GET', autocompleteUrl(config.searxngUrl, query), () =>
     fetchWithFailover(config, (base) => autocompleteUrl(base, query), {
       fetchImpl: opts.fetchImpl,
+      signal: opts.signal,
       headers: { ...AUTOCOMPLETE_HEADERS },
       explainStatus: AUTOCOMPLETE_EXPLAIN,
       explainBadJson: 'SearXNG returned a non-JSON autocomplete response.',

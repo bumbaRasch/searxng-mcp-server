@@ -145,8 +145,8 @@ export const handleSearch = createCategoryHandler<
   SearchResponse | SearchBatchResponse
 >(
   'Search failed',
-  (config, args, deps) => {
-    const opts = { fetchImpl: deps.fetchImpl, cache: deps.cache, refs: deps.refs };
+  (config, args, deps, signal) => {
+    const opts = { fetchImpl: deps.fetchImpl, cache: deps.cache, refs: deps.refs, signal };
     return args.queries !== undefined
       ? searchBatch(config, args.queries, toSearchParams(args), opts)
       : search(config, toSearchParams(args), opts);
@@ -335,15 +335,15 @@ export function renderListEngines(response: ListEnginesResponse): string {
 
 export const handleListEngines = createCategoryHandler(
   'List engines failed',
-  (config, _args: ListEnginesInput, deps) =>
-    listEngines(config, { fetchImpl: deps.fetchImpl, cache: deps.cache }),
+  (config, _args: ListEnginesInput, deps, signal) =>
+    listEngines(config, { fetchImpl: deps.fetchImpl, cache: deps.cache, signal }),
   renderListEngines,
 );
 
 export const handleAutocomplete = createCategoryHandler(
   'Autocomplete failed',
-  (config, args: AutocompleteInput, deps) =>
-    autocomplete(config, args.query, { fetchImpl: deps.fetchImpl, cache: deps.cache }),
+  (config, args: AutocompleteInput, deps, signal) =>
+    autocomplete(config, args.query, { fetchImpl: deps.fetchImpl, cache: deps.cache, signal }),
   formatAutocomplete,
 );
 
@@ -366,10 +366,11 @@ function categoryErrorLabel(definition: CategoryDeclaration<AnyCategoryResult>):
 function categoryToolHandler(definition: CategoryDeclaration<AnyCategoryResult>) {
   return createCategoryHandler(
     categoryErrorLabel(definition),
-    (config: Config, args: CategoryToolInput, deps: ToolDeps) =>
+    (config: Config, args: CategoryToolInput, deps: ToolDeps, signal?: AbortSignal) =>
       runCategorySearch(definition, config, toCategorySearchParams(args, definition.upstream), {
         fetchImpl: deps.fetchImpl,
         cache: deps.cache,
+        signal,
       }),
     (response, args) => formatCategoryResults(definition, response, args.detail),
   );
@@ -426,6 +427,7 @@ export const handleSearchAndFetch = createCategoryHandler<
     search(config, toSearchParams(args), {
       fetchImpl: deps.fetchImpl,
       cache: deps.cache,
+      signal,
       refs: deps.refs ?? sharedRefs,
     }).then((response) =>
       fetchTopPages(config, response.results, args.fetch_top, args.max_chars, deps, signal).then(
@@ -473,7 +475,7 @@ export function registerTools(server: McpServer, config: Config, deps: ToolDeps 
         },
         (args, ctx) =>
           runWithTraceContext(ctx?.mcpReq?.envelope, async () =>
-            handleSearch(config, args, effectiveDeps),
+            handleSearch(config, args, effectiveDeps, ctx?.mcpReq?.signal),
           ),
       );
       continue;
@@ -499,9 +501,12 @@ export function registerTools(server: McpServer, config: Config, deps: ToolDeps 
         ...appMeta,
       },
       // Annotated: with timed and untimed categories the schema is a union the SDK can't infer.
-      (args: CategoryToolInput, ctx: { mcpReq?: { envelope?: unknown } } | undefined) =>
+      (
+        args: CategoryToolInput,
+        ctx: { mcpReq?: { envelope?: unknown; signal?: AbortSignal } } | undefined,
+      ) =>
         runWithTraceContext(ctx?.mcpReq?.envelope, async () =>
-          handler(config, args, effectiveDeps),
+          handler(config, args, effectiveDeps, ctx?.mcpReq?.signal),
         ),
     );
   }
@@ -556,7 +561,7 @@ export function registerTools(server: McpServer, config: Config, deps: ToolDeps 
     },
     (args, ctx) =>
       runWithTraceContext(ctx?.mcpReq?.envelope, async () =>
-        handleAutocomplete(config, args, effectiveDeps),
+        handleAutocomplete(config, args, effectiveDeps, ctx?.mcpReq?.signal),
       ),
   );
 
@@ -574,7 +579,7 @@ export function registerTools(server: McpServer, config: Config, deps: ToolDeps 
     },
     (args, ctx) =>
       runWithTraceContext(ctx?.mcpReq?.envelope, async () =>
-        handleListEngines(config, args, effectiveDeps),
+        handleListEngines(config, args, effectiveDeps, ctx?.mcpReq?.signal),
       ),
   );
 

@@ -11,6 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Docker image on GHCR** — each release publishes a multi-arch (amd64/arm64) `ghcr.io/bumbarasch/searxng-mcp-server` image with provenance and SBOM attestations.
 
+### Fixed
+
+- **Search honors caller cancellation** — a cancelled MCP request (or `deep_search` task) aborts the in-flight SearXNG request and no longer fails over to the next instance; it reports "cancelled", not a timeout.
+- **Concurrent identical cached requests share one instance call** (in-flight dedupe in `TtlCache`); a rejected load is never cached.
+- **Rerank no longer gives future-dated results full freshness** — dates more than a day ahead score as undated.
+- **Terminal tasks expire after `ttlMs`** like working ones (ext-tasks: TTL runs from creation).
+
 ### Changed
 
 - **unpdf 1.9 → 3.1** — `src/pdf.ts` needed no API changes (extractText/getDocumentProxy/getMeta unchanged). unpdf documents Node 24+ support.
