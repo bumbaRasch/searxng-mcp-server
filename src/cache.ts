@@ -6,6 +6,8 @@
 /** Map iteration order is insertion order, so the delete+set pairs below are the LRU recency update. */
 export class TtlCache<V> {
   private readonly entries = new Map<string, { value: V; expiresAt: number }>();
+  /** Loads in progress, so identical concurrent keys share one request. */
+  readonly inflight = new Map<string, Promise<V>>();
 
   constructor(
     readonly maxEntries: number,
@@ -75,7 +77,16 @@ export async function cached<V>(
   const key = cacheKey(method, url);
   const hit = cache.get(key);
   if (hit !== undefined) return hit;
-  const value = await load();
-  cache.set(key, value);
-  return value;
+  const pending = cache.inflight.get(key);
+  if (pending !== undefined) return pending;
+  // shortcut: a waiter shares the first caller's fate, including its cancellation; upgrade if that bites.
+  const loading = load().then((value) => {
+    cache.set(key, value);
+    return value;
+  });
+  cache.inflight.set(key, loading);
+  // Settled either way: a rejection must not stay cached.
+  const forget = () => cache.inflight.delete(key);
+  loading.then(forget, forget);
+  return loading;
 }

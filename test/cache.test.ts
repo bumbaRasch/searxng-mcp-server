@@ -211,6 +211,28 @@ describe('search response cache (D9)', () => {
   });
 });
 
+describe('cached in-flight dedupe', () => {
+  it('shares one load across concurrent identical keys and forgets a rejection', async () => {
+    const cache = new TtlCache<string>(128, 60_000);
+    let calls = 0;
+    const load = async () => {
+      calls += 1;
+      await Promise.resolve();
+      return 'v';
+    };
+    const results = await Promise.all([
+      cached(cache, 'GET', 'https://a.test/x', load),
+      cached(cache, 'GET', 'https://a.test/x', load),
+    ]);
+    expect(results).toEqual(['v', 'v']);
+    expect(calls).toBe(1);
+
+    const failing = cached(cache, 'GET', 'https://a.test/y', () => Promise.reject(new Error('no')));
+    await expect(failing).rejects.toThrow('no');
+    await expect(cached(cache, 'GET', 'https://a.test/y', async () => 'ok')).resolves.toBe('ok');
+  });
+});
+
 describe('ToolDeps cache seam', () => {
   it('handleSearch caches instance-bound GETs supplied via deps.cache', async () => {
     let calls = 0;
