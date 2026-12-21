@@ -45,6 +45,12 @@ curl -fsS 'http://localhost:8888/search?q=test&format=json' | head -c 80
 
 `SEARXNG_CONTACT_URL` is the operator contact SearXNG now requires for the Wikimedia engines (Wikipedia, Wikidata, OpenStreetMap); set it to a `mailto:` address or a contact page of yours. The bundled `docker-compose.yml` enables the JSON API and binds `127.0.0.1` only — the API is unauthenticated, so never expose the port publicly. Engine credentials (e.g. an OpenAlex `api_key`) belong in `searxng/settings.yml`.
 
+Prefer a container for the MCP server itself? Released versions are published to GHCR (linux/amd64, linux/arm64; non-root):
+
+```bash
+docker run -i --rm -e SEARXNG_URL=http://host.docker.internal:8888 ghcr.io/bumbarasch/searxng-mcp-server:latest
+```
+
 ### 2. Add to any MCP client
 
 Works in Claude Desktop, Cursor and most `mcpServers`-style clients:
