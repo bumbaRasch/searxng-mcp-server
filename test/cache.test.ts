@@ -244,7 +244,7 @@ describe('cached in-flight dedupe', () => {
 
   it('a cancelled waiter stops waiting on the shared load', async () => {
     const cache = new TtlCache<string>(128, 60_000);
-    let release: (value: string) => void = () => undefined;
+    let release!: (value: string) => void;
     const first = cached(
       cache,
       'GET',
