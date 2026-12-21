@@ -262,7 +262,16 @@ export async function fetchContent(
         const data = await readCappedBytes(response, config.maxResponseBytes);
         let extraction: PdfExtraction;
         try {
-          extraction = await extractPdfContent(data);
+          extraction = await extractPdfContent(data, {
+            // Outline/section scan the whole document; a plain read needs only the window.
+            stopAfterChars:
+              opts.outline === true || opts.section !== undefined
+                ? undefined
+                : Math.max(0, Math.floor(opts.offset ?? 0)) + Math.max(0, Math.floor(maxChars)),
+            signal: opts.signal
+              ? AbortSignal.any([controller.signal, opts.signal])
+              : controller.signal,
+          });
         } catch (error) {
           // unpdf/pdf.js failures carry internals; surface a sanitized FetchError.
           throw new FetchError(`Failed to parse PDF from ${url.toString()}.`, { cause: error });

@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **PDF extraction is page-bounded** — `fetch_content` reads pages one at a time and stops once the requested window (`offset` + `max_chars`) is covered, checking the abort signal between pages; `pages` still reports the document's full page count. `outline`/`section` still read every page.
+- **One guarded dispatcher per crawl / `deep_search` run / `search_and_fetch` call** — connections are reused across pages; `fetchContent` accepts a caller-owned `dispatcher` and otherwise creates and closes its own.
+- **Plain text from Readability is no longer re-parsed through linkedom**, and capped byte reading is shared between the HTML and PDF paths (`readCappedBytes`).
 - **unpdf 1.9 → 3.1** — `src/pdf.ts` needed no API changes (extractText/getDocumentProxy/getMeta unchanged). unpdf documents Node 24+ support.
 - **Dependencies** — patch/minor bumps, transitive `hono`/`@hono/node-server`/`css-what` refreshed (`pnpm audit --prod` clean), MCP SDK 2.3.1 → 2.6.0 (tasks `CreateTaskResult` passthrough re-verified).
 - **Release workflow can be re-run** — `release.yml` skips `npm publish` when the version is already on npm, waits up to 10 min for npm to make the new version visible before publishing to the MCP Registry (v1.1.0 failed because the registry step ran too early), and skips creating the GitHub Release when one already exists.
