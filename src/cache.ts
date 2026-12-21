@@ -78,8 +78,9 @@ export async function cached<V>(
   const hit = cache.get(key);
   if (hit !== undefined) return hit;
   const pending = cache.inflight.get(key);
-  if (pending !== undefined) return pending;
-  // shortcut: a waiter shares the first caller's fate, including its cancellation; upgrade if that bites.
+  // A failed shared load (e.g. the first caller cancelled) falls back to this
+  // caller's own load, so no caller inherits another caller's cancellation.
+  if (pending !== undefined) return pending.catch(() => load());
   const loading = load().then((value) => {
     cache.set(key, value);
     return value;

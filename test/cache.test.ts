@@ -231,6 +231,16 @@ describe('cached in-flight dedupe', () => {
     await expect(failing).rejects.toThrow('no');
     await expect(cached(cache, 'GET', 'https://a.test/y', async () => 'ok')).resolves.toBe('ok');
   });
+
+  it("a waiter never inherits the first caller's cancellation", async () => {
+    const cache = new TtlCache<string>(128, 60_000);
+    const first = cached(cache, 'GET', 'https://a.test/z', () =>
+      Promise.reject(new Error('cancelled')),
+    );
+    const waiter = cached(cache, 'GET', 'https://a.test/z', async () => 'own');
+    await expect(first).rejects.toThrow('cancelled');
+    await expect(waiter).resolves.toBe('own');
+  });
 });
 
 describe('ToolDeps cache seam', () => {
