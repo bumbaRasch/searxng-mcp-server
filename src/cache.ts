@@ -7,7 +7,7 @@
 export class TtlCache<V> {
   private readonly entries = new Map<string, { value: V; expiresAt: number }>();
   /** Loads in progress, so identical concurrent keys share one request. */
-  readonly inflight = new Map<string, Promise<V>>();
+  private readonly inflight = new Map<string, Promise<V>>();
 
   constructor(
     readonly maxEntries: number,
@@ -42,6 +42,40 @@ export class TtlCache<V> {
     }
     this.entries.set(key, { value, expiresAt: this.now() + this.ttlMs });
   }
+
+  /** Serve `key` from the cache, sharing one in-flight `load` per key. A waiter
+   * whose shared load fails (e.g. the first caller cancelled) runs its own load,
+   * and stops waiting as soon as its own `signal` aborts. */
+  async load(key: string, load: () => Promise<V>, signal?: AbortSignal): Promise<V> {
+    const hit = this.get(key);
+    if (hit !== undefined) return hit;
+    const pending = this.inflight.get(key);
+    if (pending !== undefined)
+      return untilAborted(
+        pending.catch(() => load()),
+        signal,
+      );
+    const loading = load().then((value) => {
+      this.set(key, value);
+      return value;
+    });
+    this.inflight.set(key, loading);
+    // Settled either way: a rejection must not stay cached.
+    const forget = () => this.inflight.delete(key);
+    loading.then(forget, forget);
+    return loading;
+  }
+}
+
+/** `promise`, or a rejection with the signal's reason once `signal` aborts. */
+function untilAborted<V>(promise: Promise<V>, signal: AbortSignal | undefined): Promise<V> {
+  if (signal === undefined) return promise;
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<V>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
+  });
 }
 
 /** Canonical cache key (D9): uppercased method plus a URL with a normalized
@@ -72,22 +106,8 @@ export async function cached<V>(
   method: string,
   url: string,
   load: () => Promise<V>,
+  signal?: AbortSignal,
 ): Promise<V> {
   if (!cache?.enabled) return load();
-  const key = cacheKey(method, url);
-  const hit = cache.get(key);
-  if (hit !== undefined) return hit;
-  const pending = cache.inflight.get(key);
-  // A failed shared load (e.g. the first caller cancelled) falls back to this
-  // caller's own load, so no caller inherits another caller's cancellation.
-  if (pending !== undefined) return pending.catch(() => load());
-  const loading = load().then((value) => {
-    cache.set(key, value);
-    return value;
-  });
-  cache.inflight.set(key, loading);
-  // Settled either way: a rejection must not stay cached.
-  const forget = () => cache.inflight.delete(key);
-  loading.then(forget, forget);
-  return loading;
+  return cache.load(cacheKey(method, url), load, signal);
 }

@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Batch fetches mint refs only for pages actually read** — junk URLs in `fetch_content urls` no longer evict real citation refs; failed `search_and_fetch` pages keep their search result's ref. Pages are a read/failed union in the output schema.
+- **One guarded session per tool call** — the shared SSRF-guarded connection pool carries the exact guard settings it was built with, so pre-validation and connect-time lookup can never disagree.
+- **Cancellation reaches the archive probe and cache waiters** — a cancelled call stops the Wayback availability request and stops waiting on another caller's in-flight cached request.
 - **Search honors caller cancellation** — a cancelled MCP request (or `deep_search` task) aborts the in-flight SearXNG request and no longer fails over to the next instance; it reports "cancelled", not a timeout.
 - **Concurrent identical cached requests share one instance call** (in-flight dedupe in `TtlCache`); a rejected load is never cached.
 - **Rerank no longer gives future-dated results full freshness** — dates more than a day ahead score as undated.

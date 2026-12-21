@@ -229,8 +229,13 @@ describe('handleFetch', () => {
     );
     expect(result.isError).toBeUndefined();
     const { pages } = fetchBatchOutput.parse(result.structuredContent);
-    expect(pages.map((page) => page.error === undefined)).toEqual([true, false, false]);
-    expect(pages[2]?.error).toMatch(/Unknown ref:424242/);
+    expect(pages.map((page) => 'error' in page)).toEqual([false, true, true]);
+    // A failed plain URL mints no ref; a cited ref is echoed back.
+    expect(pages[1]?.ref).toBeUndefined();
+    expect(pages[2]).toMatchObject({
+      ref: 424242,
+      error: expect.stringMatching(/Unknown ref:424242/),
+    });
     expect(fetchInput.safeParse({ urls, url: 'https://x.test' }).success).toBe(false);
     expect(fetchInput.safeParse({ urls: urls.slice(0, 2), outline: true }).success).toBe(false);
   });
@@ -853,10 +858,12 @@ describe('citation refs', () => {
     const structured = searchAndFetchOutput.parse(result.structuredContent);
     expect(structured.results).toHaveLength(2);
     expect(structured.pages).toHaveLength(1); // fetch_top
-    expect(structured.pages[0]?.ref).toBe(structured.results[0]?.ref);
-    expect(structured.pages[0]?.title).toBe('Doc');
-    expect(structured.pages[0]?.content).toContain('word');
-    expect(structured.pages[0]?.truncated).toBe(false);
+    expect(structured.pages[0]).toMatchObject({
+      ref: structured.results[0]?.ref,
+      title: 'Doc',
+      content: expect.stringContaining('word'),
+      truncated: false,
+    });
     expect(result.content[0]?.text).toContain(`Page [ref:${structured.pages[0]?.ref}] Doc`);
   });
 
@@ -877,10 +884,16 @@ describe('citation refs', () => {
     expect(result.isError).toBeUndefined();
     const structured = searchAndFetchOutput.parse(result.structuredContent);
     expect(structured.pages).toHaveLength(2);
-    expect(structured.pages[0]?.error).toMatch(/connection reset/);
-    expect(structured.pages[0]?.content).toBeUndefined();
-    expect(structured.pages[1]?.title).toBe('Doc');
-    expect(structured.pages[1]?.content).toContain('word');
+    // A failed page keeps the search result's ref, so pages stay aligned with results.
+    expect(structured.pages[0]).toEqual({
+      ref: structured.results[0]?.ref,
+      url: structured.results[0]?.url,
+      error: expect.stringMatching(/connection reset/),
+    });
+    expect(structured.pages[1]).toMatchObject({
+      title: 'Doc',
+      content: expect.stringContaining('word'),
+    });
     expect(result.content[0]?.text).toMatch(/Not fetched — connection reset/);
   });
 });

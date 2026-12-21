@@ -413,10 +413,16 @@ describe('searchAndFetchOutput / fetchedPageSchema', () => {
       }).success,
     ).toBe(true);
   });
-  it('rejects pages without a ref and mixes error/content exclusively in shape', () => {
-    expect(fetchedPageSchema.safeParse({ url: 'https://x.test', content: 'c' }).success).toBe(
-      false,
-    );
-    expect(fetchedPageSchema.safeParse({ ref: 1, url: 'https://x.test' }).success).toBe(true);
+  it('requires a ref on read pages but not on failed ones', () => {
+    const read = {
+      url: 'https://x.test',
+      finalUrl: 'https://x.test',
+      content: 'c',
+      truncated: false,
+    };
+    expect(fetchedPageSchema.safeParse(read).success).toBe(false);
+    expect(fetchedPageSchema.safeParse({ ...read, ref: 1 }).success).toBe(true);
+    expect(fetchedPageSchema.safeParse({ url: 'junk', error: 'Invalid URL' }).success).toBe(true);
+    expect(fetchedPageSchema.safeParse({ ref: 1, url: 'https://x.test' }).success).toBe(false);
   });
 });

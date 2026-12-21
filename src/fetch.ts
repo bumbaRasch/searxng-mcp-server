@@ -22,30 +22,42 @@ export interface FetchOptions {
   lookup?: LookupAll | undefined;
   /** Crawled-page store: a hit serves the content without network (Stage 3). */
   store?: PageStore | undefined;
-  /** Shared guarded dispatcher (see withGuardedDispatcher); owned and closed by the caller.
-   * Must come from the same config.allowPrivateHosts/lookup as this call. */
-  dispatcher?: Agent | undefined;
+  /** Shared guarded session (see withGuardedSession), owned and closed by the caller;
+   * its guard settings replace `lookup` and config.allowPrivateHosts for this call. */
+  session?: GuardedSession | undefined;
   /** Caller cancellation (client disconnect, tasks/cancel); joins the timeout. */
   signal?: AbortSignal | undefined;
 }
 
 export const MAX_REDIRECTS = 5;
 
-/** Runs `run` with one SSRF-guarded dispatcher so a crawl / deep_search run /
- * search_and_fetch call reuses keep-alive connections, then closes it. */
-export async function withGuardedDispatcher<T>(
+/** One SSRF-guarded connection pool bound to the guard settings it was built
+ * with: pre-validation and connect-time lookup can never disagree (anti-rebind). */
+export interface GuardedSession {
+  readonly dispatcher: Agent;
+  readonly guard: { allowPrivateHosts: boolean; lookup?: LookupAll };
+}
+
+function openGuardedSession(
   config: Pick<Config, 'allowPrivateHosts'>,
   lookup: LookupAll | undefined,
-  run: (dispatcher: Agent) => Promise<T>,
+): GuardedSession {
+  const guard = { allowPrivateHosts: config.allowPrivateHosts, ...(lookup ? { lookup } : {}) };
+  return { dispatcher: createGuardedDispatcher(guard), guard };
+}
+
+/** Runs `run` with one guarded session so a crawl / deep_search run / batch
+ * fetch reuses keep-alive connections, then closes it. */
+export async function withGuardedSession<T>(
+  config: Pick<Config, 'allowPrivateHosts'>,
+  lookup: LookupAll | undefined,
+  run: (session: GuardedSession) => Promise<T>,
 ): Promise<T> {
-  const dispatcher = createGuardedDispatcher({
-    allowPrivateHosts: config.allowPrivateHosts,
-    ...(lookup ? { lookup } : {}),
-  });
+  const session = openGuardedSession(config, lookup);
   try {
-    return await run(dispatcher);
+    return await run(session);
   } finally {
-    await dispatcher.close().catch(() => undefined);
+    await session.dispatcher.close().catch(() => undefined);
   }
 }
 
@@ -198,23 +210,18 @@ export async function fetchContent(
   const fetchImpl: FetchLike = opts.fetchImpl ?? (undiciFetch as FetchLike);
   const maxChars = opts.maxChars ?? config.maxChars;
   const timeoutMs = opts.timeoutMs ?? config.fetchTimeoutMs;
-  const lookupOpts = opts.lookup ? { lookup: opts.lookup } : {};
-  // Pre-validation and the dispatcher share the same guarded lookup, so both
-  // see the same addresses (anti-rebind).
-  const dispatcher =
-    opts.dispatcher ??
-    createGuardedDispatcher({ allowPrivateHosts: config.allowPrivateHosts, ...lookupOpts });
+  const session = opts.session ?? openGuardedSession(config, opts.lookup);
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const signal = opts.signal
+    ? AbortSignal.any([controller.signal, opts.signal])
+    : controller.signal;
   try {
     let initialScheme: string | undefined;
     let current = rawUrl;
     for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
-      const url = await assertUrlAllowed(current, {
-        allowPrivateHosts: config.allowPrivateHosts,
-        ...lookupOpts,
-      });
+      const url = await assertUrlAllowed(current, session.guard);
       if (initialScheme === undefined) initialScheme = url.protocol;
       if (initialScheme === 'https:' && url.protocol === 'http:') {
         throw new FetchError(
@@ -223,13 +230,13 @@ export async function fetchContent(
       }
       const response = await fetchImpl(url.toString(), {
         redirect: 'manual',
-        signal: opts.signal ? AbortSignal.any([controller.signal, opts.signal]) : controller.signal,
+        signal,
         headers: {
           'User-Agent': config.userAgent,
           Accept: 'text/html,application/xhtml+xml,application/pdf',
           ...traceHeaders(),
         },
-        dispatcher,
+        dispatcher: session.dispatcher,
       });
 
       if (isRedirect(response.status)) {
@@ -268,9 +275,7 @@ export async function fetchContent(
               opts.outline === true || opts.section !== undefined
                 ? undefined
                 : Math.max(0, Math.floor(opts.offset ?? 0)) + Math.max(0, Math.floor(maxChars)),
-            signal: opts.signal
-              ? AbortSignal.any([controller.signal, opts.signal])
-              : controller.signal,
+            signal,
           });
         } catch (error) {
           // unpdf/pdf.js failures carry internals; surface a sanitized FetchError.
@@ -323,6 +328,6 @@ export async function fetchContent(
     throw error;
   } finally {
     clearTimeout(timer);
-    if (opts.dispatcher === undefined) await dispatcher.close().catch(() => undefined);
+    if (opts.session === undefined) await session.dispatcher.close().catch(() => undefined);
   }
 }

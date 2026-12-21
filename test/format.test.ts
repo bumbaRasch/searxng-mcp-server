@@ -290,7 +290,7 @@ describe('wrapUntrusted', () => {
   });
 });
 
-describe('formatImageResults', () => {
+describe('formatCategoryResults (images)', () => {
   const response: ImageSearchResponse = {
     query: 'cats',
     results: [

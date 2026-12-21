@@ -9,8 +9,7 @@
 import { isRecord, truncateText } from './categories/shared.js';
 import { traceHeaders } from './otel.js';
 import type { Config } from './config.js';
-import { fetchContent, withGuardedDispatcher } from './fetch.js';
-import type { Agent } from 'undici';
+import { fetchContent, withGuardedSession, type GuardedSession } from './fetch.js';
 import { readCapped, type FetchLike } from './http.js';
 import type { RefRegistry } from './refs.js';
 import { search, SearxngError, type ClientOptions } from './searxng.js';
@@ -137,8 +136,8 @@ export function deepSearch(
   query: string,
   opts: DeepSearchOptions,
 ): Promise<DeepSearchDossier> {
-  return withGuardedDispatcher(config, undefined, (dispatcher) =>
-    runDeepSearch(config, query, opts, dispatcher),
+  return withGuardedSession(config, undefined, (session) =>
+    runDeepSearch(config, query, opts, session),
   );
 }
 
@@ -146,7 +145,7 @@ async function runDeepSearch(
   config: Config,
   query: string,
   opts: DeepSearchOptions,
-  dispatcher: Agent,
+  session: GuardedSession,
 ): Promise<DeepSearchDossier> {
   const sources: DeepSearchDossier['sources'] = [];
   const notes: DeepSearchDossier['notes'] = [];
@@ -186,7 +185,7 @@ async function runDeepSearch(
             maxChars: EXCERPT_CHARS * 2,
             fetchImpl: opts.fetchImpl,
             signal: opts.signal,
-            dispatcher,
+            session,
           });
           return {
             ref,

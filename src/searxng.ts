@@ -339,6 +339,7 @@ async function fetchSearchJson(config: Config, params: SearchParams, opts: Clien
         explainBadJson:
           'SearXNG returned a non-JSON response. Ensure format=json is enabled in settings.yml.',
       }),
+    opts.signal,
   );
 }
 
@@ -437,6 +438,7 @@ export async function search(
         fetchSearchHtml(config, effective, opts).then((html) =>
           parseSearchResultsHtml(html, effective.query),
         ),
+      opts.signal,
     ).catch((fallbackError: unknown) => {
       throw new SearxngError(
         `HTML fallback failed: ${fallbackError instanceof Error ? fallbackError.message : String(fallbackError)}`,
@@ -578,12 +580,17 @@ const CONFIG_REQUEST = {
 };
 
 async function fetchConfigJson(config: Config, opts: ClientOptions = {}): Promise<unknown> {
-  return cached(opts.cache, 'GET', `${config.searxngUrl}/config`, () =>
-    fetchWithFailover(config, (base) => `${base}/config`, {
-      ...CONFIG_REQUEST,
-      fetchImpl: opts.fetchImpl,
-      signal: opts.signal,
-    }),
+  return cached(
+    opts.cache,
+    'GET',
+    `${config.searxngUrl}/config`,
+    () =>
+      fetchWithFailover(config, (base) => `${base}/config`, {
+        ...CONFIG_REQUEST,
+        fetchImpl: opts.fetchImpl,
+        signal: opts.signal,
+      }),
+    opts.signal,
   );
 }
 
@@ -594,12 +601,17 @@ async function fetchInstanceConfig(
   base: string,
   opts: ClientOptions,
 ): Promise<unknown> {
-  return cached(opts.cache, 'GET', `${base}/config`, () =>
-    fetchInstanceJson(config, `${base}/config`, {
-      ...CONFIG_REQUEST,
-      fetchImpl: opts.fetchImpl,
-      signal: opts.signal,
-    }),
+  return cached(
+    opts.cache,
+    'GET',
+    `${base}/config`,
+    () =>
+      fetchInstanceJson(config, `${base}/config`, {
+        ...CONFIG_REQUEST,
+        fetchImpl: opts.fetchImpl,
+        signal: opts.signal,
+      }),
+    opts.signal,
   );
 }
 

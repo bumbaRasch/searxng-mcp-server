@@ -241,6 +241,23 @@ describe('cached in-flight dedupe', () => {
     await expect(first).rejects.toThrow('cancelled');
     await expect(waiter).resolves.toBe('own');
   });
+
+  it('a cancelled waiter stops waiting on the shared load', async () => {
+    const cache = new TtlCache<string>(128, 60_000);
+    let release: (value: string) => void = () => undefined;
+    const first = cached(
+      cache,
+      'GET',
+      'https://a.test/w',
+      () => new Promise<string>((r) => (release = r)),
+    );
+    const caller = new AbortController();
+    const waiter = cached(cache, 'GET', 'https://a.test/w', async () => 'own', caller.signal);
+    caller.abort(new Error('client gone'));
+    await expect(waiter).rejects.toThrow('client gone');
+    release('shared');
+    await expect(first).resolves.toBe('shared');
+  });
 });
 
 describe('ToolDeps cache seam', () => {

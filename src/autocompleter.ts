@@ -53,14 +53,19 @@ export async function autocomplete(
 ): Promise<AutocompleteResponse> {
   // No SSRF guard by design: SEARXNG_URL is operator-trusted config; redirects
   // are refused so a compromised instance cannot pivot us onto internal hosts.
-  const raw = await cached(opts.cache, 'GET', autocompleteUrl(config.searxngUrl, query), () =>
-    fetchWithFailover(config, (base) => autocompleteUrl(base, query), {
-      fetchImpl: opts.fetchImpl,
-      signal: opts.signal,
-      headers: { ...AUTOCOMPLETE_HEADERS },
-      explainStatus: AUTOCOMPLETE_EXPLAIN,
-      explainBadJson: 'SearXNG returned a non-JSON autocomplete response.',
-    }),
+  const raw = await cached(
+    opts.cache,
+    'GET',
+    autocompleteUrl(config.searxngUrl, query),
+    () =>
+      fetchWithFailover(config, (base) => autocompleteUrl(base, query), {
+        fetchImpl: opts.fetchImpl,
+        signal: opts.signal,
+        headers: { ...AUTOCOMPLETE_HEADERS },
+        explainStatus: AUTOCOMPLETE_EXPLAIN,
+        explainBadJson: 'SearXNG returned a non-JSON autocomplete response.',
+      }),
+    opts.signal,
   );
   return mapAutocompleteResponse(raw, query);
 }

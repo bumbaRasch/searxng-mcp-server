@@ -13,7 +13,7 @@ import { deepSearch, DeepSearchCancelled, type DeepSearchDossier } from './deep-
 import { runDoctor } from './doctor.js';
 import {
   fetchContent,
-  withGuardedDispatcher,
+  withGuardedSession,
   type FetchOptions as FetchContentOptions,
 } from './fetch.js';
 import { isDeadLinkError, findArchivedSnapshot } from './archive.js';
@@ -62,6 +62,7 @@ import {
   fetchToolOutput,
   type FetchBatchResult,
   type FetchedPage,
+  type FetchedPageRead,
   type FetchInput,
   type FetchResult,
 } from './schemas/fetch.js';
@@ -196,7 +197,7 @@ async function fetchWithArchiveFallback(
     const archiveEnabled = args.archive ?? config.archiveFallback;
     if (!archiveEnabled || !isDeadLinkError(error)) throw error;
     if (io.signal?.aborted) throw error;
-    const snapshot = await findArchivedSnapshot(url, deps.fetchImpl);
+    const snapshot = await findArchivedSnapshot(url, deps.fetchImpl, io.signal);
     if (snapshot === undefined) throw error;
     const result = await fetchContent(config, snapshot, opts);
     result.archived = true;
@@ -204,11 +205,23 @@ async function fetchWithArchiveFallback(
   }
 }
 
-/** Per-call I/O shared by every page of one tool call: cancellation and one guarded dispatcher. */
-type FetchIo = Pick<FetchContentOptions, 'signal' | 'dispatcher'>;
+/** Per-call I/O shared by every page of one tool call: cancellation and one guarded session. */
+type FetchIo = Pick<FetchContentOptions, 'signal' | 'session'>;
 
 const unknownRefMessage = (ref: number) =>
   `Unknown ref:${ref}. Refs are session-scoped and may expire; run a fresh search and cite a ref from its results.`;
+
+/** `ref:N` resolves through the registry; anything else is a URL as given.
+ * `url` is undefined only for an unknown or expired ref. */
+function resolveTarget(
+  target: string,
+  refs: RefRegistry,
+): { url: string | undefined; cited: number | undefined } {
+  const match = REF_ARG.exec(target.trim());
+  if (match === null) return { url: target, cited: undefined };
+  const cited = Number(match[1]);
+  return { url: refs.resolve(cited), cited };
+}
 
 /** One page of a batch: ref:N or URL in, a FetchedPage out; failures become error entries. */
 async function fetchPage(
@@ -219,19 +232,16 @@ async function fetchPage(
   io: FetchIo = {},
 ): Promise<FetchedPage> {
   const refs = deps.refs ?? sharedRefs;
-  const refMatch = REF_ARG.exec(target.trim());
-  const cited = refMatch === null ? undefined : Number(refMatch[1]);
-  const url = cited === undefined ? target : refs.resolve(cited);
-  if (cited !== undefined && url === undefined) {
-    return { ref: cited, url: target, error: unknownRefMessage(cited) };
+  const { url, cited } = resolveTarget(target, refs);
+  if (url === undefined) {
+    return { ref: cited, url: target, error: unknownRefMessage(cited ?? 0) };
   }
-  const resolved = url ?? target;
-  const ref = cited ?? refs.assign(resolved);
   try {
-    const page = await fetchWithArchiveFallback(config, resolved, args, deps, io);
-    const entry: FetchedPage = {
-      ref,
-      url: resolved,
+    const page = await fetchWithArchiveFallback(config, url, args, deps, io);
+    const entry: FetchedPageRead = {
+      // Minted only for a page that was actually read: junk input never evicts real refs.
+      ref: cited ?? refs.assign(url),
+      url,
       finalUrl: page.finalUrl,
       content: page.content,
       truncated: page.truncated,
@@ -239,7 +249,12 @@ async function fetchPage(
     if (page.title !== undefined) entry.title = page.title;
     return entry;
   } catch (error) {
-    return { ref, url: resolved, error: error instanceof Error ? error.message : String(error) };
+    const entry: FetchedPage = {
+      url,
+      error: error instanceof Error ? error.message : String(error),
+    };
+    if (cited !== undefined) entry.ref = cited;
+    return entry;
   }
 }
 
@@ -254,26 +269,20 @@ export async function handleFetch(
   try {
     if (args.urls !== undefined) {
       const { urls } = args;
-      const pages = await withGuardedDispatcher(config, deps.lookup, (dispatcher) =>
-        Promise.all(urls.map((url) => fetchPage(config, url, args, deps, { signal, dispatcher }))),
+      const pages = await withGuardedSession(config, deps.lookup, (session) =>
+        Promise.all(urls.map((url) => fetchPage(config, url, args, deps, { signal, session }))),
       );
       return {
         content: [{ type: 'text', text: formatFetchBatch({ pages }) }],
         structuredContent: sanitizeStructured({ pages }),
       };
     }
-    let url = target;
-    const refMatch = REF_ARG.exec(url.trim());
-    if (refMatch !== null) {
-      const ref = Number(refMatch[1]);
-      const resolved = deps.refs?.resolve(ref);
-      if (resolved === undefined) {
-        return {
-          content: [{ type: 'text', text: sanitizeToolError(unknownRefMessage(ref)) }],
-          isError: true,
-        };
-      }
-      url = resolved;
+    const { url, cited } = resolveTarget(target, deps.refs ?? sharedRefs);
+    if (url === undefined) {
+      return {
+        content: [{ type: 'text', text: sanitizeToolError(unknownRefMessage(cited ?? 0)) }],
+        isError: true,
+      };
     }
     const result = await fetchWithArchiveFallback(config, url, args, deps, { signal });
     return {
@@ -443,13 +452,18 @@ async function fetchTopPages(
   deps: ToolDeps,
   signal?: AbortSignal,
 ): Promise<FetchedPage[]> {
-  return withGuardedDispatcher(config, deps.lookup, (dispatcher) =>
+  return withGuardedSession(config, deps.lookup, (session) =>
     Promise.all(
-      results
-        .slice(0, fetchTop)
-        .map((result) =>
-          fetchPage(config, result.url, { max_chars: maxChars }, deps, { signal, dispatcher }),
+      results.slice(0, fetchTop).map((result) =>
+        // Cite the search result's own ref, so a failed page keeps it too.
+        fetchPage(
+          config,
+          result.ref === undefined ? result.url : `ref:${result.ref}`,
+          { max_chars: maxChars },
+          deps,
+          { signal, session },
         ),
+      ),
     ),
   );
 }

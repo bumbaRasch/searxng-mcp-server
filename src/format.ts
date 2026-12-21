@@ -166,10 +166,21 @@ export function formatSearchAndFetch(response: SearchAndFetchResponse): string {
 }
 
 function pageLines(page: FetchedPage): string[] {
-  const lines = ['', `## Page [ref:${page.ref}] ${sanitizeMeta(page.title ?? page.url)}`];
-  if (page.error !== undefined) return [...lines, '', `Not fetched — ${page.error}`];
-  if (page.finalUrl !== undefined) lines.push('', `Source: ${sanitizeMeta(page.finalUrl)}`);
-  return [...lines, '', page.content ?? ''];
+  const cite = page.ref === undefined ? '' : `[ref:${page.ref}] `;
+  if ('error' in page) {
+    return ['', `## Page ${cite}${sanitizeMeta(page.url)}`, '', `Not fetched — ${page.error}`];
+  }
+  const lines = [
+    '',
+    `## Page ${cite}${sanitizeMeta(page.title ?? page.url)}`,
+    '',
+    `Source: ${sanitizeMeta(page.finalUrl)}`,
+    '',
+    page.content,
+  ];
+  // Text-only clients see the cut too (offset is not available in a batch).
+  if (page.truncated) lines.push('', '(truncated at max_chars)');
+  return lines;
 }
 
 /** fetch_content with urls: one section per page, all inside the untrusted wrapper. */

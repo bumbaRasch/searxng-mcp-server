@@ -59,6 +59,7 @@ function closestSnapshotUrl(parsed: unknown): string | undefined {
 export async function findArchivedSnapshot(
   url: string,
   fetchImpl?: FetchLike,
+  signal?: AbortSignal,
 ): Promise<string | undefined> {
   // Cast bridges @types/node's vendored RequestInit and undici's own types.
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
@@ -67,7 +68,7 @@ export async function findArchivedSnapshot(
   const timer = setTimeout(() => controller.abort(), AVAILABILITY_TIMEOUT_MS);
   try {
     const response = await impl(`${AVAILABILITY_ENDPOINT}?url=${encodeURIComponent(url)}`, {
-      signal: controller.signal,
+      signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal,
       headers: { Accept: 'application/json' },
     });
     if (!response.ok) {

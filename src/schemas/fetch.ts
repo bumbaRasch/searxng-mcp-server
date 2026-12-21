@@ -23,7 +23,9 @@ export const fetchInput = z
       .min(1000)
       .max(200_000)
       .optional()
-      .describe('Maximum characters to return (overrides MAX_CHARS).'),
+      .describe(
+        'Maximum characters to return per page (overrides MAX_CHARS); with urls each page gets its own cap, so a batch returns up to 5 × max_chars.',
+      ),
     timeout_ms: z
       .number()
       .int()
@@ -105,18 +107,28 @@ export const fetchOutput = z.object({
 });
 export type FetchResult = z.infer<typeof fetchOutput>;
 
-export const fetchedPageSchema = z.object({
-  // Session-stable citation ref (the given ref:N, or minted for a plain URL).
-  ref: z.number().int().positive(),
+const citationRef = z.number().int().positive();
+
+/** A page that was read: always cited (the given ref:N, or minted on success). */
+const fetchedPageRead = z.object({
+  ref: citationRef,
   url: z.string(),
-  finalUrl: z.string().optional(),
+  finalUrl: z.string(),
   title: z.string().optional(),
-  content: z.string().optional(),
-  truncated: z.boolean().optional(),
-  // Present instead of content when the page could not be fetched.
-  error: z.string().optional(),
+  content: z.string(),
+  truncated: z.boolean(),
 });
+
+/** A page that could not be read: cited only when the input was a ref:N. */
+const fetchedPageFailed = z.object({
+  ref: citationRef.optional(),
+  url: z.string(),
+  error: z.string(),
+});
+
+export const fetchedPageSchema = z.union([fetchedPageRead, fetchedPageFailed]);
 export type FetchedPage = z.infer<typeof fetchedPageSchema>;
+export type FetchedPageRead = z.infer<typeof fetchedPageRead>;
 
 export const fetchBatchOutput = z.object({ pages: z.array(fetchedPageSchema) });
 export type FetchBatchResult = z.infer<typeof fetchBatchOutput>;
