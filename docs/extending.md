@@ -67,7 +67,7 @@ Policy:
 - **SDK updates are deliberate, never a silent Renovate merge.** The code
   carries wire-verified assumptions against a concrete SDK version — e.g.
   the `CreateTaskResult` field passthrough in `src/tasks.ts` is commented
-  "verified against SDK v2.3.1". An SDK bump means re-checking every such
+  "verified against SDK v2.6.0". An SDK bump means re-checking every such
   comment-marked place before merging.
 
 Reconciliation log: ext-tasks overview PR #35 (2026-10-20) fixed the
