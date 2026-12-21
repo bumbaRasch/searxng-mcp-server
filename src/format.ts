@@ -9,16 +9,6 @@ import {
 } from './categories/shared.js';
 import type { CategoryDeclaration, CategoryEnvelope } from './categories/types.js';
 import { generalCategory } from './categories/general.js';
-import { imageCategory } from './categories/images.js';
-import { musicCategory } from './categories/music.js';
-import { newsCategory } from './categories/news.js';
-import { videoCategory } from './categories/videos.js';
-import type {
-  ImageSearchResponse,
-  MusicSearchResponse,
-  NewsSearchResponse,
-  VideoSearchResponse,
-} from './categories/schemas.js';
 import type { DeepSearchDossier } from './deep-search.js';
 import {
   MAX_URLS_PER_INFOBOX,
@@ -236,22 +226,6 @@ export function formatCategoryResults<R extends { title: string; url: string; co
 
   lines.push(wrapUntrusted(body.join('\n')));
   return lines.join('\n').trim();
-}
-
-export function formatImageResults(response: ImageSearchResponse, detail?: DetailLevel): string {
-  return formatCategoryResults(imageCategory, response, detail);
-}
-
-export function formatNewsResults(response: NewsSearchResponse, detail?: DetailLevel): string {
-  return formatCategoryResults(newsCategory, response, detail);
-}
-
-export function formatVideoResults(response: VideoSearchResponse, detail?: DetailLevel): string {
-  return formatCategoryResults(videoCategory, response, detail);
-}
-
-export function formatMusicResults(response: MusicSearchResponse, detail?: DetailLevel): string {
-  return formatCategoryResults(musicCategory, response, detail);
 }
 
 export function formatDoctor(response: DoctorResponse): string {

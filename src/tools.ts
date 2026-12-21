@@ -44,10 +44,6 @@ import type { LookupAll } from './ssrf.js';
 import { categoryDefinitions } from './categories/index.js';
 import { categoryInputSchema } from './categories/shared.js';
 import type { CategoryDeclaration } from './categories/types.js';
-import { imageCategory } from './categories/images.js';
-import { musicCategory } from './categories/music.js';
-import { newsCategory } from './categories/news.js';
-import { videoCategory } from './categories/videos.js';
 import { crawlInput, crawlOutput, type CrawlInput, type CrawlResponse } from './schemas/crawl.js';
 import { deepSearchInput, type DeepSearchInput } from './schemas/deep-search.js';
 import {
@@ -355,7 +351,7 @@ function categoryErrorLabel(definition: CategoryDeclaration<AnyCategoryResult>):
   return definition.heading === 'Search' ? 'Search failed' : `${definition.heading} search failed`;
 }
 
-function categoryToolHandler(definition: CategoryDeclaration<AnyCategoryResult>) {
+export function categoryToolHandler(definition: CategoryDeclaration<AnyCategoryResult>) {
   return createCategoryHandler(
     categoryErrorLabel(definition),
     (config: Config, args: CategoryToolInput, deps: ToolDeps) =>
@@ -366,11 +362,6 @@ function categoryToolHandler(definition: CategoryDeclaration<AnyCategoryResult>)
     (response, args) => formatCategoryResults(definition, response, args.detail),
   );
 }
-
-export const handleImageSearch = categoryToolHandler(imageCategory);
-export const handleNewsSearch = categoryToolHandler(newsCategory);
-export const handleVideoSearch = categoryToolHandler(videoCategory);
-export const handleMusicSearch = categoryToolHandler(musicCategory);
 
 /** Fetch the top delivered results' pages concurrently; a failure degrades to
  * an error entry instead of failing the call (D15 replica-error pattern). */

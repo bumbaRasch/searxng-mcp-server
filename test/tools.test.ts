@@ -24,24 +24,29 @@ import {
   videoSearchInput,
   videoSearchOutput,
 } from '../src/categories/schemas.js';
+import { imageCategory } from '../src/categories/images.js';
+import { musicCategory } from '../src/categories/music.js';
+import { newsCategory } from '../src/categories/news.js';
+import { videoCategory } from '../src/categories/videos.js';
 import {
   handleAutocomplete,
   handleDeepSearch,
   handleDoctor,
   handleFetch,
-  handleImageSearch,
   handleListEngines,
-  handleMusicSearch,
-  handleNewsSearch,
+  categoryToolHandler,
   handleSearch,
   handleSearchAndFetch,
-  handleVideoSearch,
   registerTools,
   renderListEngines,
   TOOL_NAMES,
 } from '../src/tools.js';
 import { asFetchLike, HTML_PAGE, jsonResponse, makeConfig } from './helpers.js';
 
+const handleImageSearch = categoryToolHandler(imageCategory);
+const handleNewsSearch = categoryToolHandler(newsCategory);
+const handleVideoSearch = categoryToolHandler(videoCategory);
+const handleMusicSearch = categoryToolHandler(musicCategory);
 const config = makeConfig();
 
 /** Minimal /config body: one enabled engine with the given name. */
