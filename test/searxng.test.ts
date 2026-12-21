@@ -1509,3 +1509,21 @@ describe('instance failover (B6)', () => {
     expect(res.engines[0]?.name).toBe('wikipedia');
   });
 });
+
+describe('caller cancellation', () => {
+  it('aborts the request and does not fail over to the next instance', async () => {
+    const controller = new AbortController();
+    let calls = 0;
+    const fetchImpl: FetchLike = (_url, init) =>
+      new Promise((_resolve, reject) => {
+        calls += 1;
+        init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+        controller.abort();
+      });
+    const multi = makeConfig({ searxngUrls: ['http://a.test', 'http://b.test'] });
+    await expect(
+      search(multi, { query: 'q', maxResults: 5 }, { fetchImpl, signal: controller.signal }),
+    ).rejects.toThrow(/cancelled/i);
+    expect(calls).toBe(1);
+  });
+});

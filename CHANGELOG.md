@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Search honors caller cancellation** — a cancelled MCP request (or `deep_search` task) aborts the in-flight SearXNG request and no longer fails over to the next instance; it reports "cancelled", not a timeout.
+- **Concurrent identical cached requests share one instance call** (in-flight dedupe in `TtlCache`); a rejected load is never cached.
+- **Rerank no longer gives future-dated results full freshness** — dates more than a day ahead score as undated.
+- **Terminal tasks expire after `ttlMs`** like working ones (ext-tasks: TTL runs from creation).
+
 ### Changed
 
 - **Release workflow can be re-run** — `release.yml` skips `npm publish` when the version is already on npm, waits up to 10 min for npm to make the new version visible before publishing to the MCP Registry (v1.1.0 failed because the registry step ran too early), and skips creating the GitHub Release when one already exists.
