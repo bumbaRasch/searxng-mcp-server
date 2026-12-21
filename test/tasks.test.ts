@@ -72,9 +72,12 @@ describe('TaskStore', () => {
   it('evicts the oldest task beyond the bound', () => {
     const store = new TaskStore(600_000, 500, 2);
     const first = store.create('1');
+    const signal = store.signalFor(first.taskId);
     store.create('2');
     store.create('3');
     expect(store.get(first.taskId)).toBeUndefined();
+    // The evicted worker is told to stop, not left running unobserved.
+    expect(signal?.aborted).toBe(true);
   });
 
   it('evicts a finished task in favor of a working one', () => {
@@ -93,9 +96,11 @@ describe('TaskStore', () => {
     const store = new TaskStore(600_000, 500, 64, () => now);
     // get() expiry path drops the controller together with the record.
     const viaGet = store.create('get-path');
+    const getSignal = store.signalFor(viaGet.taskId);
     now += 600_001;
     expect(store.get(viaGet.taskId)).toBeUndefined();
     expect(store.signalFor(viaGet.taskId)).toBeUndefined();
+    expect(getSignal?.aborted).toBe(true);
     // prune() path (during create): the stale record is swept without ever
     // being get()ed, and its signal is gone too.
     const viaPrune = store.create('prune-path');

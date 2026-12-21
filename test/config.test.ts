@@ -22,6 +22,12 @@ describe('loadConfig', () => {
     expect(cfg.allowedOrigins).toEqual([]);
   });
 
+  it('trims HOST and the auth token (env files often carry a trailing newline)', () => {
+    const cfg = loadConfig({ HOST: ' 0.0.0.0 ', SEARXNG_AUTH_TOKEN: 'secret\n' }, '0.0.0');
+    expect(cfg.host).toBe('0.0.0.0');
+    expect(cfg.authToken).toBe('secret');
+  });
+
   it('strips trailing slashes from the SearXNG URL', () => {
     expect(loadConfig({ SEARXNG_URL: 'http://searx.test:8888///' }, '0.0.0').searxngUrl).toBe(
       'http://searx.test:8888',

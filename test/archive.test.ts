@@ -31,6 +31,12 @@ describe('isDeadLinkError', () => {
     ).toBe(true);
   });
 
+  it('never treats a connect-time guard refusal as a dead link', () => {
+    // Anti-rebind window: pre-validation passed, the connect-time lookup refused.
+    const blocked = new Error('Blocked private address for rebind.test: 10.0.0.1');
+    expect(isDeadLinkError(fetchError(blocked))).toBe(false);
+  });
+
   it('treats bare network failures as dead links', () => {
     expect(isDeadLinkError(new TypeError('fetch failed'))).toBe(true);
     expect(

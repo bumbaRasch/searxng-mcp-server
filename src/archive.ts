@@ -14,7 +14,7 @@ import type { FetchLike } from './http.js';
 const AVAILABILITY_ENDPOINT = 'https://archive.org/wayback/available';
 const AVAILABILITY_TIMEOUT_MS = 10_000;
 
-const GUARD_REFUSAL = /Refusing to fetch|private or reserved|not allowed/i;
+const GUARD_REFUSAL = /Refusing to fetch|private or reserved|not allowed|Blocked private address/i;
 
 function isGuardRefusal(error: unknown, depth = 2): boolean {
   if (depth < 0 || !(error instanceof Error)) return false;

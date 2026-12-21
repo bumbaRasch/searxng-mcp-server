@@ -145,6 +145,18 @@ describe('crawlSite', () => {
     expect(urls).not.toContain('private');
   });
 
+  it('normalises the seed so a link back to it is not crawled twice', async () => {
+    const response = await crawlSite(config, 'https://site.test', {
+      maxPages: 5,
+      fetchImpl: siteFetch,
+      refs: new RefRegistry(),
+      store: new PageStore(),
+    });
+    const urls = response.pages.map((page) => page.url);
+    expect(urls[0]).toBe('https://site.test/');
+    expect(new Set(urls).size).toBe(urls.length);
+  });
+
   it('stores crawled content for later fetch without network', async () => {
     const store = new PageStore();
     const refs = new RefRegistry();

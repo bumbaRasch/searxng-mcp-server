@@ -49,6 +49,8 @@ export class TaskStore {
   /** Drops a task from both maps — every removal path must go through this,
    * or the AbortController leaks. */
   private drop(taskId: string): void {
+    // A dropped task's worker must stop too, or it runs on with nowhere to report.
+    this.controllers.get(taskId)?.abort();
     this.entries.delete(taskId);
     this.controllers.delete(taskId);
   }

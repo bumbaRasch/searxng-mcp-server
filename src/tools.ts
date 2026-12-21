@@ -288,18 +288,19 @@ export async function handleDeepSearch(
   // Task mode: durably create the task BEFORE the handle leaves the server.
   const record = store.create('deep search started');
   const signal = store.signalFor(record.taskId);
-  void run({ signal, onProgress: (message) => store.progress(record.taskId, message) }).then(
-    (dossier) =>
+  // One chain: a throw while formatting the dossier fails the task too.
+  void run({ signal, onProgress: (message) => store.progress(record.taskId, message) })
+    .then((dossier) =>
       store.complete(record.taskId, {
         content: [{ type: 'text', text: formatDeepSearch(dossier) }],
         structuredContent: sanitizeStructured(dossier),
       }),
-    (error: unknown) => {
+    )
+    .catch((error: unknown) => {
       if (error instanceof DeepSearchCancelled) return; // cancelled status already set
       const detail = error instanceof Error ? error.message : String(error);
       store.fail(record.taskId, { code: -32603, message: sanitizeToolError(detail) });
-    },
-  );
+    });
   return createTaskResult(record);
 }
 
@@ -383,7 +384,7 @@ async function fetchTopPages(
 ): Promise<FetchedPage[]> {
   return Promise.all(
     results.slice(0, fetchTop).map(async (result): Promise<FetchedPage> => {
-      const ref = result.ref ?? sharedRefs.assign(result.url);
+      const ref = result.ref ?? (deps.refs ?? sharedRefs).assign(result.url);
       try {
         const page = await fetchContent(config, result.url, {
           maxChars,

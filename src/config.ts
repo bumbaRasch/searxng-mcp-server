@@ -131,7 +131,7 @@ function safesearchDefaultEnv(env: Env, warn: Warn): 0 | 1 | 2 | undefined {
 
 function strEnv(env: Env, key: string, fallback: string): string {
   const raw = env[key];
-  return raw === undefined || raw.trim() === '' ? fallback : raw;
+  return raw === undefined || raw.trim() === '' ? fallback : raw.trim();
 }
 
 /** WHATWG-parse one instance URL; a returned reason explains why it is unusable. */
@@ -298,7 +298,7 @@ export function loadConfig(env: Env, version: string, warn: Warn = () => {}): Co
   }
   if (env.SEARXNG_PASSWORD) config.searxngPassword = env.SEARXNG_PASSWORD;
   if (env.SEARXNG_AUTH_TOKEN && env.SEARXNG_AUTH_TOKEN.trim() !== '') {
-    config.authToken = env.SEARXNG_AUTH_TOKEN;
+    config.authToken = env.SEARXNG_AUTH_TOKEN.trim();
   }
   const synthesisUrl = env.SEARXNG_SYNTHESIS_URL?.trim();
   if (synthesisUrl !== undefined && synthesisUrl !== '') {

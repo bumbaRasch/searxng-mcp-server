@@ -31,6 +31,10 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
     setTimeout(() => process.exit(0), config.shutdownTimeoutMs).unref();
     void close().finally(() => process.exit(0));
   };
+  // Log, don't crash: one stray rejection must not take down every client.
+  process.on('unhandledRejection', (reason) => {
+    console.error('Unhandled rejection:', reason instanceof Error ? reason.message : reason);
+  });
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
 }

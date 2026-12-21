@@ -176,8 +176,11 @@ export async function crawlSite(
     throw new FetchError(`The seed URL is disallowed by the site's robots.txt.`);
   }
 
-  const seen = new Set<string>([rawSeed]);
-  const queue: string[] = [rawSeed];
+  // Normalised like extracted links, so the seed is not crawled twice.
+  seedUrl.hash = '';
+  const seed = seedUrl.toString();
+  const seen = new Set<string>([seed]);
+  const queue: string[] = [seed];
   const pages: CrawlResponse['pages'] = [];
   while (queue.length > 0 && pages.length < opts.maxPages) {
     const url = queue.shift();
