@@ -4,6 +4,7 @@ import {
   fetchContent,
   FetchError,
   MAX_REDIRECTS,
+  withGuardedSession,
   scanHeadings,
   sliceSection,
 } from '../src/fetch.js';
@@ -26,10 +27,13 @@ vi.mock('unpdf', async (importOriginal) => {
         return Promise.resolve({ info: { Title: '   ' }, metadata: {} });
       return actual.getMeta(pdf);
     }) as typeof actual.getMeta,
-    extractText: ((pdf: Parameters<typeof actual.extractText>[0]) => {
+    extractText: ((
+      pdf: Parameters<typeof actual.extractText>[0],
+      options?: Parameters<typeof actual.extractText>[1],
+    ) => {
       if (unpdfMock.mode === 'merged-text')
         return Promise.resolve({ totalPages: 2, text: 'merged text from unpdf' });
-      return actual.extractText(pdf, { mergePages: false });
+      return actual.extractText(pdf, options);
     }) as typeof actual.extractText,
   };
 });
@@ -109,6 +113,20 @@ describe('fetchContent', () => {
     await expect(
       fetchContent(config, 'https://example.test/slow', { fetchImpl, timeoutMs: 5 }),
     ).rejects.toThrow(/timed out after 5 ms/i);
+  });
+
+  it('stops when the caller cancels, reported as cancellation not timeout', async () => {
+    const fetchImpl = ((_url: unknown, init?: RequestInit) =>
+      new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+      })) as unknown as FetchLike;
+    const caller = new AbortController();
+    const pending = fetchContent(config, 'https://example.test/slow', {
+      fetchImpl,
+      signal: caller.signal,
+    });
+    setTimeout(() => caller.abort(), 5);
+    await expect(pending).rejects.toThrow(/Cancelled while fetching/);
   });
 
   it('rejects an https→http redirect downgrade', async () => {
@@ -683,6 +701,34 @@ describe('PDF content', () => {
     expect(windowed.pages).toBe(2);
   });
 
+  it('stops after the window yet reports the full page count and a continuation', async () => {
+    const early = await fetchContent(config, 'https://example.test/doc.pdf', {
+      fetchImpl: pdfFetch(),
+      maxChars: 10,
+    });
+    expect(early.pages).toBe(2);
+    expect(early.content).not.toContain('[Page 2]');
+    expect(early.nextOffset).toBe(10);
+    // outline needs every page, so it never stops early.
+    const outline = await fetchContent(config, 'https://example.test/doc.pdf', {
+      fetchImpl: pdfFetch(),
+      maxChars: 10,
+      outline: true,
+    });
+    expect(outline.headings?.map((heading) => heading.text)).toEqual(['[Page 1]', '[Page 2]']);
+  });
+
+  it('aborts PDF extraction between pages as a FetchError', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const error = await fetchContent(config, 'https://example.test/doc.pdf', {
+      fetchImpl: pdfFetch(),
+      signal: controller.signal,
+    }).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(FetchError);
+    expect((error as FetchError).message).toMatch(/Cancelled/);
+  });
+
   it('rejects a PDF body larger than the byte cap', async () => {
     const oversize = new Uint8Array(150_000);
     const fetchImpl = asFetchLike(
@@ -818,5 +864,21 @@ describe('fetch offset schema', () => {
     expect(
       fetchOutput.safeParse({ ...base, headings: [{ text: 'A', offset: 0, level: 7 }] }).success,
     ).toBe(false);
+  });
+});
+
+describe('shared guarded session', () => {
+  it('reuses a caller-owned session across calls and leaves it open', async () => {
+    const seen: unknown[] = [];
+    const fetchImpl = asFetchLike(async (_url: string, init?: { dispatcher?: unknown }) => {
+      seen.push(init?.dispatcher);
+      return new Response(HTML_PAGE, { status: 200, headers: { 'content-type': 'text/html' } });
+    });
+    await withGuardedSession(config, undefined, async (session) => {
+      await fetchContent(config, 'https://example.test/a', { fetchImpl, session });
+      await fetchContent(config, 'https://example.test/b', { fetchImpl, session });
+      expect(seen).toEqual([session.dispatcher, session.dispatcher]);
+      expect(session.dispatcher.closed).toBe(false);
+    });
   });
 });

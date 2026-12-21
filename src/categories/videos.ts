@@ -8,8 +8,8 @@ import {
   MAX_ARRAY_ITEMS,
   MAX_AUTHOR_CHARS,
   MAX_MEDIA_FIELD_CHARS,
-  MAX_TITLE_CHARS,
   MAX_URL_CHARS,
+  projectTitleUrl,
 } from './shared.js';
 import { pickPublishedDate } from './general.js';
 import { defineCategory } from './types.js';
@@ -54,8 +54,7 @@ function projectResult(value: unknown): Result | undefined {
   if (!isRecord(value)) return undefined;
   const raw = value;
   const result: Result = {
-    title: truncateText(typeof raw.title === 'string' ? raw.title : '', MAX_TITLE_CHARS),
-    url: truncateText(typeof raw.url === 'string' ? raw.url : '', MAX_URL_CHARS),
+    ...projectTitleUrl(raw),
   };
   if (typeof raw.thumbnail === 'string' && raw.thumbnail.trim() !== '')
     result.thumbnailSrc = truncateText(raw.thumbnail, MAX_URL_CHARS);

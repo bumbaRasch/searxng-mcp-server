@@ -22,6 +22,12 @@ describe('loadConfig', () => {
     expect(cfg.allowedOrigins).toEqual([]);
   });
 
+  it('trims HOST and the auth token (env files often carry a trailing newline)', () => {
+    const cfg = loadConfig({ HOST: ' 0.0.0.0 ', SEARXNG_AUTH_TOKEN: 'secret\n' }, '0.0.0');
+    expect(cfg.host).toBe('0.0.0.0');
+    expect(cfg.authToken).toBe('secret');
+  });
+
   it('strips trailing slashes from the SearXNG URL', () => {
     expect(loadConfig({ SEARXNG_URL: 'http://searx.test:8888///' }, '0.0.0').searxngUrl).toBe(
       'http://searx.test:8888',
@@ -350,6 +356,20 @@ describe('assertHttpBindSafety (effective transport)', () => {
       assertHttpBindSafety('http', { ...makeConfig(), host: '127.0.0.1' }),
     ).not.toThrow();
     expect(() => assertHttpBindSafety('stdio', { ...makeConfig(), host: '0.0.0.0' })).not.toThrow();
+  });
+
+  it('warns when a remote bind has no Host allowlist, and only then', () => {
+    const warnings: string[] = [];
+    const warn = (message: string): void => {
+      warnings.push(message);
+    };
+    const exposed = { ...makeConfig(), host: '0.0.0.0', authToken: 't' };
+    assertHttpBindSafety('http', exposed, warn);
+    expect(warnings.join()).toMatch(/SEARXNG_ALLOWED_HOSTS/);
+    warnings.length = 0;
+    assertHttpBindSafety('http', { ...exposed, allowedHosts: ['mcp.example.com'] }, warn);
+    assertHttpBindSafety('http', { ...makeConfig(), host: '127.0.0.1' }, warn);
+    expect(warnings).toEqual([]);
   });
 });
 

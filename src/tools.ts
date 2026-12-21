@@ -11,13 +11,18 @@ import type { Config } from './config.js';
 import { crawlSite, sharedPages, type PageStore } from './crawl.js';
 import { deepSearch, DeepSearchCancelled, type DeepSearchDossier } from './deep-search.js';
 import { runDoctor } from './doctor.js';
-import { fetchContent } from './fetch.js';
+import {
+  fetchContent,
+  withGuardedSession,
+  type FetchOptions as FetchContentOptions,
+} from './fetch.js';
 import { isDeadLinkError, findArchivedSnapshot } from './archive.js';
 import {
   formatCategoryResults,
   formatCrawl,
   formatDeepSearch,
   formatDoctor,
+  formatFetchBatch,
   formatFetchedPage,
   formatListEngines,
   formatSearchAndFetch,
@@ -44,10 +49,6 @@ import type { LookupAll } from './ssrf.js';
 import { categoryDefinitions } from './categories/index.js';
 import { categoryInputSchema } from './categories/shared.js';
 import type { CategoryDeclaration } from './categories/types.js';
-import { imageCategory } from './categories/images.js';
-import { musicCategory } from './categories/music.js';
-import { newsCategory } from './categories/news.js';
-import { videoCategory } from './categories/videos.js';
 import { crawlInput, crawlOutput, type CrawlInput, type CrawlResponse } from './schemas/crawl.js';
 import { deepSearchInput, type DeepSearchInput } from './schemas/deep-search.js';
 import {
@@ -56,7 +57,15 @@ import {
   type DoctorInput,
   type DoctorResponse,
 } from './schemas/doctor.js';
-import { fetchInput, fetchOutput, type FetchInput, type FetchResult } from './schemas/fetch.js';
+import {
+  fetchInput,
+  fetchToolOutput,
+  type FetchBatchResult,
+  type FetchedPage,
+  type FetchedPageRead,
+  type FetchInput,
+  type FetchResult,
+} from './schemas/fetch.js';
 import {
   listEnginesInput,
   listEnginesOutput,
@@ -73,7 +82,6 @@ import {
 import {
   searchAndFetchInput,
   searchAndFetchOutput,
-  type FetchedPage,
   type SearchAndFetchInput,
   type SearchAndFetchResponse,
 } from './schemas/search-and-fetch.js';
@@ -114,12 +122,17 @@ function withUntrustedSuffix(description: string): string {
 
 function createCategoryHandler<Args, Response>(
   errorLabel: string,
-  run: (config: Config, args: Args, deps: ToolDeps) => Promise<Response>,
+  run: (config: Config, args: Args, deps: ToolDeps, signal?: AbortSignal) => Promise<Response>,
   render: (response: Response, args: Args) => string,
 ) {
-  return async (config: Config, args: Args, deps: ToolDeps = {}): Promise<ToolResult<Response>> => {
+  return async (
+    config: Config,
+    args: Args,
+    deps: ToolDeps = {},
+    signal?: AbortSignal,
+  ): Promise<ToolResult<Response>> => {
     try {
-      const response = await run(config, args, deps);
+      const response = await run(config, args, deps, signal);
       return {
         content: [{ type: 'text', text: render(response, args) }],
         structuredContent: sanitizeStructured(response),
@@ -140,8 +153,8 @@ export const handleSearch = createCategoryHandler<
   SearchResponse | SearchBatchResponse
 >(
   'Search failed',
-  (config, args, deps) => {
-    const opts = { fetchImpl: deps.fetchImpl, cache: deps.cache, refs: deps.refs };
+  (config, args, deps, signal) => {
+    const opts = { fetchImpl: deps.fetchImpl, cache: deps.cache, refs: deps.refs, signal };
     return args.queries !== undefined
       ? searchBatch(config, args.queries, toSearchParams(args), opts)
       : search(config, toSearchParams(args), opts);
@@ -153,18 +166,22 @@ export const handleSearch = createCategoryHandler<
 );
 
 /** `fetch_content` accepts ref:N in place of a URL (Stage 1 citations). */
-const REF_ARG = /^ref:(\d{1,9})$/i;
+const REF_ARG = /^ref:([1-9]\d{0,8})$/i;
 
 /** Wayback fallback (Stage 3): retry dead links through the closest archived
  * snapshot when the operator or the call opted in. Policy refusals never
  * trigger it — the archive must not become a way around the SSRF guard. */
+type FetchOptions = Omit<FetchInput, 'url' | 'urls'>;
+
 async function fetchWithArchiveFallback(
   config: Config,
   url: string,
-  args: FetchInput,
+  args: FetchOptions,
   deps: ToolDeps,
+  io: FetchIo = {},
 ): Promise<FetchResult> {
   const opts = {
+    ...io,
     maxChars: args.max_chars,
     offset: args.offset,
     outline: args.outline,
@@ -179,7 +196,8 @@ async function fetchWithArchiveFallback(
   } catch (error) {
     const archiveEnabled = args.archive ?? config.archiveFallback;
     if (!archiveEnabled || !isDeadLinkError(error)) throw error;
-    const snapshot = await findArchivedSnapshot(url, deps.fetchImpl);
+    if (io.signal?.aborted) throw error;
+    const snapshot = await findArchivedSnapshot(url, deps.fetchImpl, io.signal);
     if (snapshot === undefined) throw error;
     const result = await fetchContent(config, snapshot, opts);
     result.archived = true;
@@ -187,53 +205,107 @@ async function fetchWithArchiveFallback(
   }
 }
 
+/** Per-call I/O shared by every page of one tool call: cancellation and one guarded session. */
+type FetchIo = Pick<FetchContentOptions, 'signal' | 'session'>;
+
+const unknownRefMessage = (ref: number) =>
+  `Unknown ref:${ref}. Refs are session-scoped and may expire; run a fresh search and cite a ref from its results.`;
+
+/** `ref:N` resolves through the registry; anything else is a URL as given.
+ * `url` is undefined only for an unknown or expired ref. */
+function resolveTarget(
+  target: string,
+  refs: RefRegistry,
+): { url: string | undefined; cited: number | undefined } {
+  const match = REF_ARG.exec(target.trim());
+  if (match === null) return { url: target, cited: undefined };
+  const cited = Number(match[1]);
+  return { url: refs.resolve(cited), cited };
+}
+
+/** One page of a batch: ref:N or URL in, a FetchedPage out; failures become error entries. */
+async function fetchPage(
+  config: Config,
+  target: string,
+  args: FetchOptions,
+  deps: ToolDeps,
+  io: FetchIo = {},
+): Promise<FetchedPage> {
+  const refs = deps.refs ?? sharedRefs;
+  const { url, cited } = resolveTarget(target, refs);
+  if (url === undefined) {
+    return { ref: cited, url: target, error: unknownRefMessage(cited ?? 0) };
+  }
+  try {
+    const page = await fetchWithArchiveFallback(config, url, args, deps, io);
+    const entry: FetchedPageRead = {
+      // Minted only for a page that was actually read: junk input never evicts real refs.
+      ref: cited ?? refs.assign(url),
+      url,
+      finalUrl: page.finalUrl,
+      content: page.content,
+      truncated: page.truncated,
+    };
+    if (page.title !== undefined) entry.title = page.title;
+    return entry;
+  } catch (error) {
+    const entry: FetchedPage = {
+      url,
+      error: error instanceof Error ? error.message : String(error),
+    };
+    if (cited !== undefined) entry.ref = cited;
+    return entry;
+  }
+}
+
 export async function handleFetch(
   config: Config,
   args: FetchInput,
   deps: ToolDeps = {},
-): Promise<ToolResult<FetchResult>> {
+  signal?: AbortSignal,
+): Promise<ToolResult<FetchResult | FetchBatchResult>> {
+  // The superRefine guard guarantees url whenever urls (batch) is absent.
+  const target = args.url ?? '';
   try {
-    let url = args.url;
-    const refMatch = REF_ARG.exec(url.trim());
-    if (refMatch !== null) {
-      const ref = Number(refMatch[1]);
-      const resolved = deps.refs?.resolve(ref);
-      if (resolved === undefined) {
-        return {
-          content: [
-            {
-              type: 'text',
-              text: sanitizeToolError(
-                `Unknown ref:${ref}. Refs are session-scoped and may expire; run a fresh search and cite a ref from its results.`,
-              ),
-            },
-          ],
-          isError: true,
-        };
-      }
-      url = resolved;
+    if (args.urls !== undefined) {
+      const { urls } = args;
+      const pages = await withGuardedSession(config, deps.lookup, (session) =>
+        Promise.all(urls.map((url) => fetchPage(config, url, args, deps, { signal, session }))),
+      );
+      return {
+        content: [{ type: 'text', text: formatFetchBatch({ pages }) }],
+        structuredContent: sanitizeStructured({ pages }),
+      };
     }
-    const result = await fetchWithArchiveFallback(config, url, args, deps);
+    const { url, cited } = resolveTarget(target, deps.refs ?? sharedRefs);
+    if (url === undefined) {
+      return {
+        content: [{ type: 'text', text: sanitizeToolError(unknownRefMessage(cited ?? 0)) }],
+        isError: true,
+      };
+    }
+    const result = await fetchWithArchiveFallback(config, url, args, deps, { signal });
     return {
       content: [{ type: 'text', text: formatFetchedPage(result) }],
       structuredContent: sanitizeStructured(result),
     };
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
-    const text = sanitizeToolError(`Could not fetch ${args.url}: ${detail}`);
+    const text = sanitizeToolError(`Could not fetch ${target}: ${detail}`);
     return { content: [{ type: 'text', text }], isError: true };
   }
 }
 
 export const handleCrawl = createCategoryHandler<CrawlInput, CrawlResponse>(
   'crawl_site failed',
-  (config, args, deps) =>
+  (config, args, deps, signal) =>
     crawlSite(config, args.url, {
       maxPages: args.max_pages,
       fetchImpl: deps.fetchImpl,
       lookup: deps.lookup,
       refs: deps.refs ?? sharedRefs,
       store: deps.pages ?? sharedPages,
+      signal,
     }),
   formatCrawl,
 );
@@ -242,7 +314,7 @@ export const handleCrawl = createCategoryHandler<CrawlInput, CrawlResponse>(
  * negotiated client, inline run otherwise. NO client-side sampling — Sampling
  * is deprecated in the 2026-07-28 revision; synthesis is server-side only. */
 export interface DeepSearchToolContext {
-  mcpReq?: { envelope?: unknown };
+  mcpReq?: { envelope?: unknown; signal?: AbortSignal };
 }
 
 export async function handleDeepSearch(
@@ -269,7 +341,8 @@ export async function handleDeepSearch(
 
   const inline = async (): Promise<ToolResult<DeepSearchDossier>> => {
     try {
-      const dossier = await run({});
+      // Inline runs stop with the request (client disconnect or cancellation).
+      const dossier = await run({ signal: ctx?.mcpReq?.signal });
       return {
         content: [{ type: 'text', text: formatDeepSearch(dossier) }],
         structuredContent: sanitizeStructured(dossier),
@@ -288,18 +361,19 @@ export async function handleDeepSearch(
   // Task mode: durably create the task BEFORE the handle leaves the server.
   const record = store.create('deep search started');
   const signal = store.signalFor(record.taskId);
-  void run({ signal, onProgress: (message) => store.progress(record.taskId, message) }).then(
-    (dossier) =>
+  // One chain: a throw while formatting the dossier fails the task too.
+  void run({ signal, onProgress: (message) => store.progress(record.taskId, message) })
+    .then((dossier) =>
       store.complete(record.taskId, {
         content: [{ type: 'text', text: formatDeepSearch(dossier) }],
         structuredContent: sanitizeStructured(dossier),
       }),
-    (error: unknown) => {
+    )
+    .catch((error: unknown) => {
       if (error instanceof DeepSearchCancelled) return; // cancelled status already set
       const detail = error instanceof Error ? error.message : String(error);
       store.fail(record.taskId, { code: -32603, message: sanitizeToolError(detail) });
-    },
-  );
+    });
   return createTaskResult(record);
 }
 
@@ -327,15 +401,15 @@ export function renderListEngines(response: ListEnginesResponse): string {
 
 export const handleListEngines = createCategoryHandler(
   'List engines failed',
-  (config, _args: ListEnginesInput, deps) =>
-    listEngines(config, { fetchImpl: deps.fetchImpl, cache: deps.cache }),
+  (config, _args: ListEnginesInput, deps, signal) =>
+    listEngines(config, { fetchImpl: deps.fetchImpl, cache: deps.cache, signal }),
   renderListEngines,
 );
 
 export const handleAutocomplete = createCategoryHandler(
   'Autocomplete failed',
-  (config, args: AutocompleteInput, deps) =>
-    autocomplete(config, args.query, { fetchImpl: deps.fetchImpl, cache: deps.cache }),
+  (config, args: AutocompleteInput, deps, signal) =>
+    autocomplete(config, args.query, { fetchImpl: deps.fetchImpl, cache: deps.cache, signal }),
   formatAutocomplete,
 );
 
@@ -355,22 +429,18 @@ function categoryErrorLabel(definition: CategoryDeclaration<AnyCategoryResult>):
   return definition.heading === 'Search' ? 'Search failed' : `${definition.heading} search failed`;
 }
 
-function categoryToolHandler(definition: CategoryDeclaration<AnyCategoryResult>) {
+export function categoryToolHandler(definition: CategoryDeclaration<AnyCategoryResult>) {
   return createCategoryHandler(
     categoryErrorLabel(definition),
-    (config: Config, args: CategoryToolInput, deps: ToolDeps) =>
+    (config: Config, args: CategoryToolInput, deps: ToolDeps, signal?: AbortSignal) =>
       runCategorySearch(definition, config, toCategorySearchParams(args, definition.upstream), {
         fetchImpl: deps.fetchImpl,
         cache: deps.cache,
+        signal,
       }),
     (response, args) => formatCategoryResults(definition, response, args.detail),
   );
 }
-
-export const handleImageSearch = categoryToolHandler(imageCategory);
-export const handleNewsSearch = categoryToolHandler(newsCategory);
-export const handleVideoSearch = categoryToolHandler(videoCategory);
-export const handleMusicSearch = categoryToolHandler(musicCategory);
 
 /** Fetch the top delivered results' pages concurrently; a failure degrades to
  * an error entry instead of failing the call (D15 replica-error pattern). */
@@ -380,30 +450,21 @@ async function fetchTopPages(
   fetchTop: number,
   maxChars: number | undefined,
   deps: ToolDeps,
+  signal?: AbortSignal,
 ): Promise<FetchedPage[]> {
-  return Promise.all(
-    results.slice(0, fetchTop).map(async (result): Promise<FetchedPage> => {
-      const ref = result.ref ?? sharedRefs.assign(result.url);
-      try {
-        const page = await fetchContent(config, result.url, {
-          maxChars,
-          fetchImpl: deps.fetchImpl,
-          lookup: deps.lookup,
-        });
-        const entry: FetchedPage = {
-          ref,
-          url: result.url,
-          finalUrl: page.finalUrl,
-          content: page.content,
-          truncated: page.truncated,
-        };
-        if (page.title !== undefined) entry.title = page.title;
-        return entry;
-      } catch (error) {
-        const detail = error instanceof Error ? error.message : String(error);
-        return { ref, url: result.url, error: detail };
-      }
-    }),
+  return withGuardedSession(config, deps.lookup, (session) =>
+    Promise.all(
+      results.slice(0, fetchTop).map((result) =>
+        // Cite the search result's own ref, so a failed page keeps it too.
+        fetchPage(
+          config,
+          result.ref === undefined ? result.url : `ref:${result.ref}`,
+          { max_chars: maxChars },
+          deps,
+          { signal, session },
+        ),
+      ),
+    ),
   );
 }
 
@@ -412,13 +473,14 @@ export const handleSearchAndFetch = createCategoryHandler<
   SearchAndFetchResponse
 >(
   'search_and_fetch failed',
-  (config, args, deps) =>
+  (config, args, deps, signal) =>
     search(config, toSearchParams(args), {
       fetchImpl: deps.fetchImpl,
       cache: deps.cache,
+      signal,
       refs: deps.refs ?? sharedRefs,
     }).then((response) =>
-      fetchTopPages(config, response.results, args.fetch_top, args.max_chars, deps).then(
+      fetchTopPages(config, response.results, args.fetch_top, args.max_chars, deps, signal).then(
         (pages) => ({ ...response, pages }),
       ),
     ),
@@ -463,7 +525,7 @@ export function registerTools(server: McpServer, config: Config, deps: ToolDeps 
         },
         (args, ctx) =>
           runWithTraceContext(ctx?.mcpReq?.envelope, async () =>
-            handleSearch(config, args, effectiveDeps),
+            handleSearch(config, args, effectiveDeps, ctx?.mcpReq?.signal),
           ),
       );
       continue;
@@ -489,9 +551,12 @@ export function registerTools(server: McpServer, config: Config, deps: ToolDeps 
         ...appMeta,
       },
       // Annotated: with timed and untimed categories the schema is a union the SDK can't infer.
-      (args: CategoryToolInput, ctx: { mcpReq?: { envelope?: unknown } } | undefined) =>
+      (
+        args: CategoryToolInput,
+        ctx: { mcpReq?: { envelope?: unknown; signal?: AbortSignal } } | undefined,
+      ) =>
         runWithTraceContext(ctx?.mcpReq?.envelope, async () =>
-          handler(config, args, effectiveDeps),
+          handler(config, args, effectiveDeps, ctx?.mcpReq?.signal),
         ),
     );
   }
@@ -501,16 +566,16 @@ export function registerTools(server: McpServer, config: Config, deps: ToolDeps 
     {
       title: 'Fetch page content',
       description: withUntrustedSuffix(
-        'Fetch a public web page and return its main content as clean Markdown. Use it to read pages found via search results. url may be an absolute http/https URL or ref:N to cite a source from a previous search result by its stable ref (each search result carries one; refs are session-scoped). outline=true also returns headings ([{text, offset, level}]: markdown #-lines, or [Page N] markers for PDFs) whose offsets index the scanned content — the full document, or just the section when section is also given. section=<exact heading, case-insensitive> returns that heading through the next same-or-higher-level heading; offset/max_chars then apply inside it and nextOffset indexes the section. A section that matches nothing is an error, so list headings with outline=true first.',
+        'Fetch a public web page and return its main content as clean Markdown. Use it to read pages found via search results. url may be an absolute http/https URL or ref:N to cite a source from a previous search result by its stable ref (each search result carries one; refs are session-scoped). urls (2-5 URLs or refs) fetches several pages concurrently and returns pages[] in input order, each failure reported as an error entry; it cannot be combined with offset, outline or section. outline=true also returns headings ([{text, offset, level}]: markdown #-lines, or [Page N] markers for PDFs) whose offsets index the scanned content — the full document, or just the section when section is also given. section=<exact heading, case-insensitive> returns that heading through the next same-or-higher-level heading; offset/max_chars then apply inside it and nextOffset indexes the section. A section that matches nothing is an error, so list headings with outline=true first.',
       ),
       inputSchema: fetchInput,
-      outputSchema: fetchOutput,
+      outputSchema: fetchToolOutput,
       annotations: TOOL_ANNOTATIONS,
       icons: TOOL_ICONS,
     },
     (args, ctx) =>
       runWithTraceContext(ctx?.mcpReq?.envelope, async () =>
-        handleFetch(config, args, effectiveDeps),
+        handleFetch(config, args, effectiveDeps, ctx?.mcpReq?.signal),
       ),
   );
 
@@ -528,7 +593,7 @@ export function registerTools(server: McpServer, config: Config, deps: ToolDeps 
     },
     (args, ctx) =>
       runWithTraceContext(ctx?.mcpReq?.envelope, async () =>
-        handleSearchAndFetch(config, args, effectiveDeps),
+        handleSearchAndFetch(config, args, effectiveDeps, ctx?.mcpReq?.signal),
       ),
   );
 
@@ -546,7 +611,7 @@ export function registerTools(server: McpServer, config: Config, deps: ToolDeps 
     },
     (args, ctx) =>
       runWithTraceContext(ctx?.mcpReq?.envelope, async () =>
-        handleAutocomplete(config, args, effectiveDeps),
+        handleAutocomplete(config, args, effectiveDeps, ctx?.mcpReq?.signal),
       ),
   );
 
@@ -564,7 +629,7 @@ export function registerTools(server: McpServer, config: Config, deps: ToolDeps 
     },
     (args, ctx) =>
       runWithTraceContext(ctx?.mcpReq?.envelope, async () =>
-        handleListEngines(config, args, effectiveDeps),
+        handleListEngines(config, args, effectiveDeps, ctx?.mcpReq?.signal),
       ),
   );
 
@@ -600,7 +665,7 @@ export function registerTools(server: McpServer, config: Config, deps: ToolDeps 
     },
     (args, ctx) =>
       runWithTraceContext(ctx?.mcpReq?.envelope, async () =>
-        handleCrawl(config, args, effectiveDeps),
+        handleCrawl(config, args, effectiveDeps, ctx?.mcpReq?.signal),
       ),
   );
 

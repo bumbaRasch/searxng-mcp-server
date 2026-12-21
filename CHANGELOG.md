@@ -7,8 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Docker image on GHCR** — each release publishes a multi-arch (amd64/arm64) `ghcr.io/bumbarasch/searxng-mcp-server` image with provenance and SBOM attestations.
+- **`fetch_content` accepts `urls` (2–5)** — fetched concurrently through the SSRF-guarded pipeline; output is `pages[]` with per-URL error entries (same entry shape as `search_and_fetch`). `search_and_fetch` now shares that per-page path, so it also honors `archive` fallback and the page store. `ref:0` and zero-padded refs are no longer parsed as refs.
+- **`include_domains` / `exclude_domains`** on `search` (incl. batch) and every `*_search` tool — host or subdomain match, applied after projection and before the `max_results` cut and ref minting.
+
+### Fixed
+
+- **Batch fetches mint refs only for pages actually read** — junk URLs in `fetch_content urls` no longer evict real citation refs; failed `search_and_fetch` pages keep their search result's ref. Pages are a read/failed union in the output schema.
+- **One guarded session per tool call** — the shared SSRF-guarded connection pool carries the exact guard settings it was built with, so pre-validation and connect-time lookup can never disagree.
+- **Cancellation reaches the archive probe and cache waiters** — a cancelled call stops the Wayback availability request and stops waiting on another caller's in-flight cached request.
+- **Search honors caller cancellation** — a cancelled MCP request (or `deep_search` task) aborts the in-flight SearXNG request and no longer fails over to the next instance; it reports "cancelled", not a timeout.
+- **Concurrent identical cached requests share one instance call** (in-flight dedupe in `TtlCache`); a rejected load is never cached.
+- **Rerank no longer gives future-dated results full freshness** — dates more than a day ahead score as undated.
+- **Terminal tasks expire after `ttlMs`** like working ones (ext-tasks: TTL runs from creation).
+
 ### Changed
 
+- **PDF extraction is page-bounded** — `fetch_content` reads pages one at a time and stops once the requested window (`offset` + `max_chars`) is covered, checking the abort signal between pages; `pages` still reports the document's full page count. `outline`/`section` still read every page.
+- **One guarded dispatcher per crawl / `deep_search` run / `search_and_fetch` call** — connections are reused across pages; `fetchContent` accepts a caller-owned `dispatcher` and otherwise creates and closes its own.
+- **Plain text from Readability is no longer re-parsed through linkedom**, and capped byte reading is shared between the HTML and PDF paths (`readCappedBytes`).
+- **unpdf 1.9 → 3.1** — `src/pdf.ts` needed no API changes (extractText/getDocumentProxy/getMeta unchanged). unpdf documents Node 24+ support.
+- **Dependencies** — patch/minor bumps, transitive `hono`/`@hono/node-server`/`css-what` refreshed (`pnpm audit --prod` clean), MCP SDK 2.3.1 → 2.6.0 (tasks `CreateTaskResult` passthrough re-verified).
+- **Container runs as non-root** (`USER node`) and the build context excludes tests, docs and agent directories.
+- **`release.yml` permissions are per job** (least privilege) and every pinned action carries its version comment.
 - **Release workflow can be re-run** — `release.yml` skips `npm publish` when the version is already on npm, waits up to 10 min for npm to make the new version visible before publishing to the MCP Registry (v1.1.0 failed because the registry step ran too early), and skips creating the GitHub Release when one already exists.
 - **Renovate groups `oxlint` with `oxlint-tsgolint`** — both are bumped in one PR, since a new oxlint can enable rules only the matching tsgolint knows (oxlint 1.94.0 with tsgolint 7.0.2004 panicked with "unknown rule"). Now at oxlint 1.94.0 / oxlint-tsgolint 7.0.2007.
 

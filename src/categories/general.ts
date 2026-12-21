@@ -6,7 +6,9 @@ import {
   truncateText,
   MAX_ARRAY_ITEMS,
   MAX_RESULT_CONTENT_CHARS,
+  MAX_TITLE_CHARS,
   MAX_URL_CHARS,
+  projectBase,
 } from './shared.js';
 import { defineCategory } from './types.js';
 
@@ -52,14 +54,9 @@ function projectResult(value: unknown): Result | undefined {
   const url = typeof raw.url === 'string' ? raw.url : '';
   if (url === '') return undefined; // a result without a URL is unusable
   const result: Result = {
-    title: typeof raw.title === 'string' ? raw.title : '',
-    url,
-    content: truncateText(
-      typeof raw.content === 'string' ? raw.content : '',
-      MAX_RESULT_CONTENT_CHARS,
-    ),
+    ...projectBase(raw),
   };
-  if (typeof raw.engine === 'string') result.engine = raw.engine;
+  if (typeof raw.engine === 'string') result.engine = truncateText(raw.engine, MAX_TITLE_CHARS);
   if (Array.isArray(raw.engines))
     result.engines = asStringArray(raw.engines).slice(0, MAX_ARRAY_ITEMS);
   if (typeof raw.category === 'string') result.category = raw.category;

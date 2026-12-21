@@ -13,3 +13,6 @@ docs/superpowers/
 .DS_Store
 Thumbs.db
 .zcode/
+
+# Claude Code agent worktrees
+.claude/worktrees/

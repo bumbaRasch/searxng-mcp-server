@@ -19,10 +19,15 @@ export class RefRegistry {
   /** The ref for `url`, minting the next number on first sight. */
   assign(url: string): number {
     const existing = this.refByUrl.get(url);
-    if (existing !== undefined) return existing;
+    if (existing !== undefined) {
+      // Re-seen refs move to the back, so eviction drops the least recently cited.
+      this.urlByRef.delete(existing);
+      this.urlByRef.set(existing, url);
+      return existing;
+    }
     if (this.urlByRef.size >= this.maxEntries) {
-      // Map iteration order is insertion order, so the first key is the
-      // oldest minted ref; evict it from both directions.
+      // Map iteration order is recency order, so the first key is the least
+      // recently seen ref; evict it from both directions.
       const oldest = this.urlByRef.keys().next();
       if (!oldest.done) {
         const evictedUrl = this.urlByRef.get(oldest.value);

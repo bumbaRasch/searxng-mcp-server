@@ -1,4 +1,5 @@
 import * as z from 'zod/v4';
+import { hostMatches, hostOf } from '../rerank.js';
 import type { CategoryEnvelope } from './types.js';
 
 // Single source of truth for tool input/output shapes: zod validates the wire data; z.infer types the model.
@@ -45,6 +46,51 @@ export const minScoreArg = z
   .min(0)
   .optional()
   .describe('Keep results with score >= min_score; unscored results are always kept.');
+const MAX_DOMAINS = 20;
+const domainsArg = (description: string) =>
+  z
+    .array(
+      z
+        .string()
+        .trim()
+        .toLowerCase()
+        .max(253)
+        .regex(
+          /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/,
+        ),
+    )
+    .max(MAX_DOMAINS)
+    .optional()
+    .describe(description);
+export const includeDomainsArg = domainsArg(
+  'Keep only results whose host is one of these domains or a subdomain, e.g. ["github.com"].',
+);
+export const excludeDomainsArg = domainsArg(
+  'Drop results whose host is one of these domains or a subdomain.',
+);
+export interface DomainFilterArgs {
+  includeDomains?: string[] | undefined;
+  excludeDomains?: string[] | undefined;
+}
+
+/** Result predicate for include/exclude domains; undefined when neither is set.
+ * Hosts are compared lowercase (the schema lowercases the lists, hostOf the URL). */
+export function domainFilter({
+  includeDomains,
+  excludeDomains,
+}: DomainFilterArgs): ((item: { url: string }) => boolean) | undefined {
+  const include = includeDomains?.length ? includeDomains : undefined;
+  const exclude = excludeDomains?.length ? excludeDomains : undefined;
+  if (include === undefined && exclude === undefined) return undefined;
+  return ({ url }) => {
+    const host = hostOf(url);
+    return (
+      (include === undefined || hostMatches(host, include)) &&
+      (exclude === undefined || !hostMatches(host, exclude))
+    );
+  };
+}
+
 export const commonCategoryArgs = {
   query: queryArg,
   engines: enginesArg,
@@ -53,6 +99,8 @@ export const commonCategoryArgs = {
   safesearch: safesearchArg,
   max_results: maxResultsArg,
   detail: detailArg,
+  include_domains: includeDomainsArg,
+  exclude_domains: excludeDomainsArg,
 };
 
 export const responseTail = {
@@ -140,6 +188,29 @@ export function sanitizeUntrusted(text: string): string {
  * forge trusted-looking lines, so collapse them and defuse markers. */
 export function sanitizeMeta(text: string): string {
   return sanitizeUntrusted(text.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, ' '));
+}
+
+type RawBase = { title?: unknown; url?: unknown; content?: unknown };
+
+function boundedString(value: unknown, max: number): string {
+  return truncateText(typeof value === 'string' ? value : '', max);
+}
+
+/** The bounded title/url every category projector starts from. */
+export function projectTitleUrl(raw: RawBase): { title: string; url: string } {
+  return {
+    title: boundedString(raw.title, MAX_TITLE_CHARS),
+    url: boundedString(raw.url, MAX_URL_CHARS),
+  };
+}
+
+/** Title/url plus the bounded snippet shared by the text-like categories. */
+export function projectBase(raw: RawBase): {
+  title: string;
+  url: string;
+  content: string;
+} {
+  return { ...projectTitleUrl(raw), content: boundedString(raw.content, MAX_RESULT_CONTENT_CHARS) };
 }
 
 function projectUnresponsive(value: unknown): [string, string] | undefined {

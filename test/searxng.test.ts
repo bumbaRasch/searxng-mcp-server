@@ -236,6 +236,24 @@ describe('mapSearchResponse', () => {
     expect(res.results[0]?.content.endsWith('…')).toBe(true);
   });
 
+  it('caps oversized title, url and engine on web results', () => {
+    const res = mapSearchResponse(
+      {
+        results: [
+          {
+            title: 't'.repeat(2000),
+            url: `https://big.test/${'p'.repeat(2000)}`,
+            engine: 'e'.repeat(2000),
+          },
+        ],
+      },
+      10,
+    );
+    expect(res.results[0]?.title).toHaveLength(500);
+    expect(res.results[0]?.url).toHaveLength(1000);
+    expect(res.results[0]?.engine).toHaveLength(500);
+  });
+
   it('drops web results without a usable URL', () => {
     const mapped = mapSearchResponse(
       {
@@ -291,6 +309,25 @@ describe('min_score pre-slice filter', () => {
       'high',
       'unscored',
     ]);
+  });
+
+  it('applies include/exclude domains (host or subdomain) before the max_results slice', () => {
+    const domains = {
+      includeDomains: ['h.test', 'm.test', 'u.test'],
+      excludeDomains: ['u.test'],
+    };
+    const raw2 = {
+      ...raw,
+      results: [...raw.results, { title: 'sub', url: 'https://a.h.test/x', content: 'c' }],
+    };
+    expect(
+      mapSearchResponse(raw2, 2, undefined, domains).results.map((result) => result.title),
+    ).toEqual(['high', 'mid']);
+    expect(
+      mapSearchResponse(raw2, 10, undefined, { includeDomains: ['h.test'] }).results.map(
+        (result) => result.title,
+      ),
+    ).toEqual(['high', 'sub']);
   });
 
   it('keeps everything when min_score is absent', () => {
@@ -1507,5 +1544,23 @@ describe('instance failover (B6)', () => {
     const res = await listEngines(failoverConfig, { fetchImpl });
     expect(seen).toEqual(['http://searx.test:8888/config', 'http://backup.test:8888/config']);
     expect(res.engines[0]?.name).toBe('wikipedia');
+  });
+});
+
+describe('caller cancellation', () => {
+  it('aborts the request and does not fail over to the next instance', async () => {
+    const controller = new AbortController();
+    let calls = 0;
+    const fetchImpl: FetchLike = (_url, init) =>
+      new Promise((_resolve, reject) => {
+        calls += 1;
+        init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+        controller.abort();
+      });
+    const multi = makeConfig({ searxngUrls: ['http://a.test', 'http://b.test'] });
+    await expect(
+      search(multi, { query: 'q', maxResults: 5 }, { fetchImpl, signal: controller.signal }),
+    ).rejects.toThrow(/cancelled/i);
+    expect(calls).toBe(1);
   });
 });

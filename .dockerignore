@@ -4,3 +4,16 @@ coverage
 .git
 .env
 *.log
+.orchestration
+.superpowers
+.agents
+.claude
+.github
+test
+docs
+scripts
+assets
+nginx
+searxng
+*.md
+!README.md

@@ -124,6 +124,14 @@ export function extractArticle(html: string, url: string): ExtractedArticle {
   return result;
 }
 
+/** Collapses runs of spaces and blank lines in already-plain text. */
+export function tidyText(text: string): string {
+  return text
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 export function stripToText(html: string): string {
   if (html.trim() === '') return '';
   const { document } = parseHTML(html);
@@ -133,9 +141,5 @@ export function stripToText(html: string): string {
   const root = body && body.childNodes.length > 0 ? body : (document.documentElement ?? body);
   const out: string[] = [];
   if (root) collectText(root, out);
-  return out
-    .join('')
-    .replace(/[ \t]+/g, ' ')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
+  return tidyText(out.join(''));
 }

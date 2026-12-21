@@ -28,6 +28,16 @@ describe('RefRegistry', () => {
     expect(refs.assign('https://a.test')).toBeGreaterThan(c);
   });
 
+  it('re-seeing a URL refreshes it, so the untouched one is evicted', () => {
+    const refs = new RefRegistry(2);
+    const a = refs.assign('https://a.test');
+    const b = refs.assign('https://b.test');
+    refs.assign('https://a.test');
+    refs.assign('https://c.test');
+    expect(refs.resolve(a)).toBe('https://a.test');
+    expect(refs.resolve(b)).toBeUndefined();
+  });
+
   it('exposes the shared production registry', () => {
     expect(sharedRefs).toBeInstanceOf(RefRegistry);
     const ref = sharedRefs.assign('https://shared.test/session');

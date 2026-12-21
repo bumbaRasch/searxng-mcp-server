@@ -9,7 +9,7 @@ import type { LookupAll } from '../src/ssrf.js';
 import { crawlInput } from '../src/schemas/crawl.js';
 import { deepSearchInput } from '../src/schemas/deep-search.js';
 import { doctorInput, doctorOutput } from '../src/schemas/doctor.js';
-import { fetchInput, fetchOutput } from '../src/schemas/fetch.js';
+import { fetchBatchOutput, fetchInput, fetchOutput } from '../src/schemas/fetch.js';
 import { listEnginesOutput } from '../src/schemas/list-engines.js';
 import { searchAndFetchInput, searchAndFetchOutput } from '../src/schemas/search-and-fetch.js';
 import { searchInput, searchOutput, searchToolOutput } from '../src/schemas/search.js';
@@ -24,24 +24,29 @@ import {
   videoSearchInput,
   videoSearchOutput,
 } from '../src/categories/schemas.js';
+import { imageCategory } from '../src/categories/images.js';
+import { musicCategory } from '../src/categories/music.js';
+import { newsCategory } from '../src/categories/news.js';
+import { videoCategory } from '../src/categories/videos.js';
 import {
   handleAutocomplete,
   handleDeepSearch,
   handleDoctor,
   handleFetch,
-  handleImageSearch,
   handleListEngines,
-  handleMusicSearch,
-  handleNewsSearch,
+  categoryToolHandler,
   handleSearch,
   handleSearchAndFetch,
-  handleVideoSearch,
   registerTools,
   renderListEngines,
   TOOL_NAMES,
 } from '../src/tools.js';
 import { asFetchLike, HTML_PAGE, jsonResponse, makeConfig } from './helpers.js';
 
+const handleImageSearch = categoryToolHandler(imageCategory);
+const handleNewsSearch = categoryToolHandler(newsCategory);
+const handleVideoSearch = categoryToolHandler(videoCategory);
+const handleMusicSearch = categoryToolHandler(musicCategory);
 const config = makeConfig();
 
 /** Minimal /config body: one enabled engine with the given name. */
@@ -207,6 +212,32 @@ describe('handleFetch', () => {
     expect(result.isError).toBeUndefined();
     expect(result.content[0]?.text).toContain('Source: https://x.test/doc');
     expect(fetchOutput.safeParse(result.structuredContent).success).toBe(true);
+  });
+
+  it('urls fetches concurrently with per-URL error entries (SSRF, unknown ref)', async () => {
+    const urls = ['https://x.test/doc', 'http://127.0.0.1:8888/x', 'ref:424242'];
+    const result = await handleFetch(
+      makeConfig({ allowPrivateHosts: false }),
+      fetchInput.parse({ urls }),
+      {
+        fetchImpl: docFetch,
+        refs: new RefRegistry(),
+        lookup: async (host) => [
+          { address: host === 'x.test' ? '93.184.216.34' : '127.0.0.1', family: 4 },
+        ],
+      },
+    );
+    expect(result.isError).toBeUndefined();
+    const { pages } = fetchBatchOutput.parse(result.structuredContent);
+    expect(pages.map((page) => 'error' in page)).toEqual([false, true, true]);
+    // A failed plain URL mints no ref; a cited ref is echoed back.
+    expect(pages[1]?.ref).toBeUndefined();
+    expect(pages[2]).toMatchObject({
+      ref: 424242,
+      error: expect.stringMatching(/Unknown ref:424242/),
+    });
+    expect(fetchInput.safeParse({ urls, url: 'https://x.test' }).success).toBe(false);
+    expect(fetchInput.safeParse({ urls: urls.slice(0, 2), outline: true }).success).toBe(false);
   });
 
   it('returns isError when the URL is invalid', async () => {
@@ -827,10 +858,12 @@ describe('citation refs', () => {
     const structured = searchAndFetchOutput.parse(result.structuredContent);
     expect(structured.results).toHaveLength(2);
     expect(structured.pages).toHaveLength(1); // fetch_top
-    expect(structured.pages[0]?.ref).toBe(structured.results[0]?.ref);
-    expect(structured.pages[0]?.title).toBe('Doc');
-    expect(structured.pages[0]?.content).toContain('word');
-    expect(structured.pages[0]?.truncated).toBe(false);
+    expect(structured.pages[0]).toMatchObject({
+      ref: structured.results[0]?.ref,
+      title: 'Doc',
+      content: expect.stringContaining('word'),
+      truncated: false,
+    });
     expect(result.content[0]?.text).toContain(`Page [ref:${structured.pages[0]?.ref}] Doc`);
   });
 
@@ -851,10 +884,16 @@ describe('citation refs', () => {
     expect(result.isError).toBeUndefined();
     const structured = searchAndFetchOutput.parse(result.structuredContent);
     expect(structured.pages).toHaveLength(2);
-    expect(structured.pages[0]?.error).toMatch(/connection reset/);
-    expect(structured.pages[0]?.content).toBeUndefined();
-    expect(structured.pages[1]?.title).toBe('Doc');
-    expect(structured.pages[1]?.content).toContain('word');
+    // A failed page keeps the search result's ref, so pages stay aligned with results.
+    expect(structured.pages[0]).toEqual({
+      ref: structured.results[0]?.ref,
+      url: structured.results[0]?.url,
+      error: expect.stringMatching(/connection reset/),
+    });
+    expect(structured.pages[1]).toMatchObject({
+      title: 'Doc',
+      content: expect.stringContaining('word'),
+    });
     expect(result.content[0]?.text).toMatch(/Not fetched — connection reset/);
   });
 });

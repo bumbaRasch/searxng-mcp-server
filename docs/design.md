@@ -21,7 +21,7 @@ tools:
 - `code_search` — code repositories, packages and container images, developer
   docs and programming Q&A (SearXNG `it` and `q&a` categories), always reranked
   by query relevance before the `max_results` slice.
-- `fetch_content` — fetch a URL or a citation ref (`ref:N`) and return clean
+- `fetch_content` — fetch a URL or a citation ref (`ref:N`), or 2–5 of them via `urls` and return clean
   Markdown for LLM consumption, with `outline`/`section` reading controls
   (D14), offset continuation for long pages, and an opt-in Wayback fallback
   for dead links.
@@ -133,7 +133,11 @@ leaks the string `'None'` for missing dates) and durations through
 A category may also declare an optional `rank(query, results, { boostDomains })`
 hook; when set, `runCategorySearch` projects the whole page, ranks it, and only
 then slices to `max_results` (`code_search` uses it to reuse `src/rerank.ts`).
-The shared order for ranked results is min_score → rerank → `max_results`
+`include_domains`/`exclude_domains` (shared atoms in `categories/shared.ts`,
+host match = exact or subdomain, same rule as the rerank domain boost) filter
+after projection through the `keep` seam of `buildCategoryEnvelope`, so they
+run before the slice and before refs are minted.
+The shared order for ranked results is min_score/domains → rerank → `max_results`
 slice → citation refs minted for delivered results only. `search` (and
 `search_and_fetch`, batch `queries`, `deep_search`) ranks the whole page the
 same way; before this, rerank only reordered the already-cut results.
@@ -176,7 +180,7 @@ to the pre-aggregation output.
 | `src/http.ts` | `FetchLike`/`HttpResponseLike` seams + capped stream reading |
 | `src/ssrf.ts` | IP classification + guarded undici dispatcher (anti-rebind) |
 | `src/fetch.ts` | fetch orchestration: redirect loop + SSRF wiring + HTML/PDF extraction pipeline (D17: HTML-only Readability, other textual bodies verbatim) + offset windows + heading scan/section slice (D14) |
-| `src/pdf.ts` | PDF branch of `fetch_content`: capped raw-byte reader + unpdf text extraction (`[Page N]` sections) |
+| `src/pdf.ts` | PDF branch of `fetch_content`: unpdf text extraction (`[Page N]` sections), page by page so it stops once the requested window is covered and honours the abort signal; bytes come from `readCappedBytes` in `src/http.ts` |
 | `src/extract.ts` | Readability extraction, DOM cleaning/absolutization, text stripping; guards tagless input that parses without a `documentElement` (D17) |
 | `src/markdown.ts` | turndown HTML→Markdown + output truncation |
 | `src/format.ts` | Markdown rendering + untrusted-content wrapping/sanitization + tool error text |
@@ -192,7 +196,7 @@ to the pre-aggregation output.
 | `src/observability.ts` | `config://searxng` and `stats://engines/errors` resources (Stage 2), defensively projected |
 | `src/crawl.ts` | `crawl_site` (Stage 3): BFS over guarded fetches, robots prefix matching, bounded `PageStore` (`sharedPages`) |
 | `src/archive.ts` | Wayback fallback (Stage 3): dead-link classification + availability-API lookup; policy refusals never trigger it |
-| `src/tasks.ts` | `io.modelcontextprotocol/tasks` (Stage 4): store (UUIDv4 ids, immutable terminal states, cooperative cancellation, TTL + bounds) + the wire side — `CreateTaskResult` construction (field passthrough verified against SDK v2.3.1), `tasks/get`/`tasks/cancel` handlers, `-32021` capability gate |
+| `src/tasks.ts` | `io.modelcontextprotocol/tasks` (Stage 4): store (UUIDv4 ids, immutable terminal states, cooperative cancellation, TTL + bounds) + the wire side — `CreateTaskResult` construction (field passthrough verified against SDK v2.6.0), `tasks/get`/`tasks/cancel` handlers, `-32021` capability gate |
 | `src/deep-search.ts` | `deep_search` loop (Stage 4): search → select → guarded fetch → dossier; optional OpenAI-compatible/Ollama synthesis |
 | `src/skills.ts` | built-in skills (Stage 5): Agent Skills-format bodies as `skill://` resources + `skills/list`/`skills/get` with sha256 manifests |
 | `src/apps.ts` | MCP Apps gallery (Stage 6): `ui://` HTML resource + `GALLERY_TOOL_META` linking image/video tools |

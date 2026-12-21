@@ -49,6 +49,8 @@ export class TaskStore {
   /** Drops a task from both maps — every removal path must go through this,
    * or the AbortController leaks. */
   private drop(taskId: string): void {
+    // A dropped task's worker must stop too, or it runs on with nowhere to report.
+    this.controllers.get(taskId)?.abort();
     this.entries.delete(taskId);
     this.controllers.delete(taskId);
   }
@@ -88,11 +90,7 @@ export class TaskStore {
   get(taskId: string): TaskRecord | undefined {
     const record = this.entries.get(taskId);
     if (record === undefined) return undefined;
-    if (
-      record.ttlMs !== null &&
-      this.now() >= Date.parse(record.createdAt) + record.ttlMs &&
-      !TERMINAL.includes(record.status)
-    ) {
+    if (this.expired(record, this.now())) {
       this.drop(taskId);
       return undefined;
     }
@@ -146,17 +144,16 @@ export class TaskStore {
     this.controllers.delete(taskId);
   }
 
-  /** Drops TTL-expired non-terminal tasks so the store cannot leak. */
+  /** ttlMs counts from creation for every status, terminal included (ext-tasks spec). */
+  private expired(record: TaskRecord, now: number): boolean {
+    return record.ttlMs !== null && now >= Date.parse(record.createdAt) + record.ttlMs;
+  }
+
+  /** Drops TTL-expired tasks so the store cannot leak. */
   private prune(): void {
     const now = this.now();
     for (const [taskId, record] of this.entries) {
-      if (
-        !TERMINAL.includes(record.status) &&
-        record.ttlMs !== null &&
-        now >= Date.parse(record.createdAt) + record.ttlMs
-      ) {
-        this.drop(taskId);
-      }
+      if (this.expired(record, now)) this.drop(taskId);
     }
   }
 }
@@ -176,7 +173,7 @@ export function declaresTasksCapability(envelope: unknown): boolean {
 }
 
 /** Wire shape of a CreateTaskResult (resultType: "task"). Extra fields ride
- * through the SDK's CallToolResult passthrough (verified against SDK v2.3.1). */
+ * through the SDK's CallToolResult passthrough (verified against SDK v2.6.0). */
 export interface CreateTaskWireResult {
   content: { type: 'text'; text: string }[];
   resultType: 'task';

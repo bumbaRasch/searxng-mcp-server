@@ -12,6 +12,8 @@ import {
   truncateText,
   MAX_ARRAY_ITEMS,
   MAX_RESULT_CONTENT_CHARS,
+  domainFilter,
+  type DomainFilterArgs,
 } from './categories/shared.js';
 import type { CategoryDeclaration, CategoryEnvelope } from './categories/types.js';
 import { generalCategory } from './categories/general.js';
@@ -47,6 +49,8 @@ export interface ClientOptions {
   cache?: TtlCache<unknown> | undefined;
   /** Ref registry for citation refs on search results (Stage 1); absent → no refs. */
   refs?: RefRegistry | undefined;
+  /** Caller cancellation: aborts the in-flight request and stops failover. */
+  signal?: AbortSignal | undefined;
 }
 
 export class SearxngError extends Error {
@@ -133,15 +137,17 @@ export function mapSearchResponse(
   raw: unknown,
   maxResults: number,
   minScore?: number,
+  domains: DomainFilterArgs = {},
 ): SearchResponse {
+  const inDomains = domainFilter(domains);
   const envelope = buildCategoryEnvelope(
     raw,
     maxResults,
     generalCategory.projectResult,
     // min_score applies to scored items only; unscored ones always pass (D6).
-    minScore === undefined
-      ? undefined
-      : (item) => item.score === undefined || item.score >= minScore,
+    (item) =>
+      (minScore === undefined || item.score === undefined || item.score >= minScore) &&
+      (inDomains?.(item) ?? true),
   );
   const data = isRecord(raw) ? raw : {};
   const answers = (Array.isArray(data.answers) ? data.answers : [])
@@ -201,6 +207,7 @@ function failoverStatus(status: number): boolean {
  * error wording, optional extra headers, and the injectable seams. */
 export interface InstanceRequest {
   fetchImpl?: FetchLike | undefined;
+  signal?: AbortSignal | undefined;
   /** Extra headers merged over the shared instance headers. */
   headers?: Record<string, string> | undefined;
   explainStatus: ExplainStatus;
@@ -212,7 +219,7 @@ export interface InstanceRequest {
 async function fetchInstanceBody(
   config: Config,
   url: string,
-  opts: Pick<InstanceRequest, 'fetchImpl' | 'headers' | 'explainStatus'>,
+  opts: Pick<InstanceRequest, 'fetchImpl' | 'headers' | 'explainStatus' | 'signal'>,
 ): Promise<string> {
   // Cast bridges @types/node's vendored RequestInit and undici's own types
   // (two structural copies of the same dispatcher interface).
@@ -221,21 +228,34 @@ async function fetchInstanceBody(
   const base = origin(url);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), config.searxngTimeoutMs);
+  const signal =
+    opts.signal === undefined
+      ? controller.signal
+      : AbortSignal.any([controller.signal, opts.signal]);
+  /** Caller cancellation is final (not retryable); our own abort is a failover-able timeout. */
+  const abortError = (error: unknown): SearxngError | undefined => {
+    if (opts.signal?.aborted === true) {
+      return new SearxngError('SearXNG request cancelled.', { cause: error });
+    }
+    if (controller.signal.aborted) {
+      return new SearxngError(`SearXNG timed out after ${config.searxngTimeoutMs} ms.`, {
+        cause: error,
+        retryable: true,
+      });
+    }
+    return undefined;
+  };
   try {
     let response: Awaited<ReturnType<FetchLike>>;
     try {
       response = await fetchImpl(url, {
         headers: { ...instanceHeaders(config), ...opts.headers },
-        signal: controller.signal,
+        signal,
         redirect: 'manual',
       });
     } catch (error) {
-      if (controller.signal.aborted) {
-        throw new SearxngError(`SearXNG timed out after ${config.searxngTimeoutMs} ms.`, {
-          cause: error,
-          retryable: true,
-        });
-      }
+      const aborted = abortError(error);
+      if (aborted !== undefined) throw aborted;
       throw new SearxngError(
         `Could not reach SearXNG at ${base}. Is the container running and is SEARXNG_URL correct?`,
         { cause: error, retryable: true },
@@ -259,12 +279,8 @@ async function fetchInstanceBody(
     try {
       return await readCapped(response, config.maxResponseBytes);
     } catch (error) {
-      if (controller.signal.aborted) {
-        throw new SearxngError(`SearXNG timed out after ${config.searxngTimeoutMs} ms.`, {
-          cause: error,
-          retryable: true,
-        });
-      }
+      const aborted = abortError(error);
+      if (aborted !== undefined) throw aborted;
       throw new SearxngError(
         error instanceof Error ? error.message : 'SearXNG response could not be read.',
         { cause: error },
@@ -318,10 +334,12 @@ async function fetchSearchJson(config: Config, params: SearchParams, opts: Clien
     () =>
       fetchWithFailover(config, (base) => searchUrl(base, params, config.searxngTimeoutMs), {
         fetchImpl: opts.fetchImpl,
+        signal: opts.signal,
         explainStatus: SEARCH_EXPLAIN,
         explainBadJson:
           'SearXNG returned a non-JSON response. Ensure format=json is enabled in settings.yml.',
       }),
+    opts.signal,
   );
 }
 
@@ -335,6 +353,7 @@ export async function probeInstanceJson(
 ): Promise<unknown> {
   return fetchInstanceJson(config, `${config.searxngUrl}${path}`, {
     fetchImpl: opts.fetchImpl,
+    signal: opts.signal,
     explainStatus: (status) => `SearXNG probe failed with HTTP ${status}.`,
     explainBadJson: 'SearXNG probe returned a non-JSON response.',
   });
@@ -353,6 +372,7 @@ async function fetchSearchHtml(config: Config, params: SearchParams, opts: Clien
     htmlSearchUrl(config.searxngUrl, params, config.searxngTimeoutMs),
     {
       fetchImpl: opts.fetchImpl,
+      signal: opts.signal,
       headers: { Accept: 'text/html' },
       explainStatus: SEARCH_EXPLAIN,
     },
@@ -418,6 +438,7 @@ export async function search(
         fetchSearchHtml(config, effective, opts).then((html) =>
           parseSearchResultsHtml(html, effective.query),
         ),
+      opts.signal,
     ).catch((fallbackError: unknown) => {
       throw new SearxngError(
         `HTML fallback failed: ${fallbackError instanceof Error ? fallbackError.message : String(fallbackError)}`,
@@ -431,6 +452,7 @@ export async function search(
     raw,
     rerank ? Number.POSITIVE_INFINITY : effective.maxResults,
     effective.minScore,
+    effective,
   );
   const reranked = rerank
     ? {
@@ -457,7 +479,7 @@ export async function searchBatch(
 }
 
 /** One generic client path for every registry category: fetch, project, envelope (D1). */
-export async function runCategorySearch<R>(
+export async function runCategorySearch<R extends { url: string }>(
   definition: CategoryDeclaration<R>,
   config: Config,
   params: SearchParams,
@@ -465,10 +487,16 @@ export async function runCategorySearch<R>(
 ): Promise<CategoryEnvelope<R>> {
   const effective = applyOperatorDefaults(config, params);
   const raw = await fetchSearchJson(config, effective, opts);
+  const keep = domainFilter(effective);
   if (definition.rank === undefined) {
-    return buildCategoryEnvelope(raw, effective.maxResults, definition.projectResult);
+    return buildCategoryEnvelope<R>(raw, effective.maxResults, definition.projectResult, keep);
   }
-  const envelope = buildCategoryEnvelope(raw, Number.POSITIVE_INFINITY, definition.projectResult);
+  const envelope = buildCategoryEnvelope<R>(
+    raw,
+    Number.POSITIVE_INFINITY,
+    definition.projectResult,
+    keep,
+  );
   const ranked = definition.rank(effective.query, envelope.results, {
     boostDomains: config.rerankBoostDomains,
   });
@@ -552,11 +580,17 @@ const CONFIG_REQUEST = {
 };
 
 async function fetchConfigJson(config: Config, opts: ClientOptions = {}): Promise<unknown> {
-  return cached(opts.cache, 'GET', `${config.searxngUrl}/config`, () =>
-    fetchWithFailover(config, (base) => `${base}/config`, {
-      ...CONFIG_REQUEST,
-      fetchImpl: opts.fetchImpl,
-    }),
+  return cached(
+    opts.cache,
+    'GET',
+    `${config.searxngUrl}/config`,
+    () =>
+      fetchWithFailover(config, (base) => `${base}/config`, {
+        ...CONFIG_REQUEST,
+        fetchImpl: opts.fetchImpl,
+        signal: opts.signal,
+      }),
+    opts.signal,
   );
 }
 
@@ -567,8 +601,17 @@ async function fetchInstanceConfig(
   base: string,
   opts: ClientOptions,
 ): Promise<unknown> {
-  return cached(opts.cache, 'GET', `${base}/config`, () =>
-    fetchInstanceJson(config, `${base}/config`, { ...CONFIG_REQUEST, fetchImpl: opts.fetchImpl }),
+  return cached(
+    opts.cache,
+    'GET',
+    `${base}/config`,
+    () =>
+      fetchInstanceJson(config, `${base}/config`, {
+        ...CONFIG_REQUEST,
+        fetchImpl: opts.fetchImpl,
+        signal: opts.signal,
+      }),
+    opts.signal,
   );
 }
 

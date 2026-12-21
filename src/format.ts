@@ -9,16 +9,6 @@ import {
 } from './categories/shared.js';
 import type { CategoryDeclaration, CategoryEnvelope } from './categories/types.js';
 import { generalCategory } from './categories/general.js';
-import { imageCategory } from './categories/images.js';
-import { musicCategory } from './categories/music.js';
-import { newsCategory } from './categories/news.js';
-import { videoCategory } from './categories/videos.js';
-import type {
-  ImageSearchResponse,
-  MusicSearchResponse,
-  NewsSearchResponse,
-  VideoSearchResponse,
-} from './categories/schemas.js';
 import type { DeepSearchDossier } from './deep-search.js';
 import {
   MAX_URLS_PER_INFOBOX,
@@ -26,7 +16,7 @@ import {
   type SearchResponse,
 } from './schemas/search.js';
 import { type SearchAndFetchResponse } from './schemas/search-and-fetch.js';
-import type { FetchResult } from './schemas/fetch.js';
+import type { FetchBatchResult, FetchedPage, FetchResult } from './schemas/fetch.js';
 import type { CrawlResponse } from './schemas/crawl.js';
 import type { DoctorResponse } from './schemas/doctor.js';
 import type { ListEnginesResponse } from './schemas/list-engines.js';
@@ -171,16 +161,33 @@ function searchBodyLines(response: SearchResponse, detail?: DetailLevel): string
  * all inside one untrusted wrapper so page content cannot break out. */
 export function formatSearchAndFetch(response: SearchAndFetchResponse): string {
   const body = searchBodyLines(response, undefined);
-  for (const page of response.pages) {
-    body.push('', `## Page [ref:${page.ref}] ${sanitizeMeta(page.title ?? page.url)}`);
-    if (page.error !== undefined) {
-      body.push('', `Not fetched — ${page.error}`);
-      continue;
-    }
-    if (page.finalUrl !== undefined) body.push('', `Source: ${sanitizeMeta(page.finalUrl)}`);
-    body.push('', page.content ?? '');
-  }
+  for (const page of response.pages) body.push(...pageLines(page));
   return wrapUntrusted(body.join('\n'));
+}
+
+function pageLines(page: FetchedPage): string[] {
+  const cite = page.ref === undefined ? '' : `[ref:${page.ref}] `;
+  if ('error' in page) {
+    return ['', `## Page ${cite}${sanitizeMeta(page.url)}`, '', `Not fetched — ${page.error}`];
+  }
+  const lines = [
+    '',
+    `## Page ${cite}${sanitizeMeta(page.title ?? page.url)}`,
+    '',
+    `Source: ${sanitizeMeta(page.finalUrl)}`,
+    '',
+    page.content,
+  ];
+  // Text-only clients see the cut too (offset is not available in a batch).
+  if (page.truncated) lines.push('', '(truncated at max_chars)');
+  return lines;
+}
+
+/** fetch_content with urls: one section per page, all inside the untrusted wrapper. */
+export function formatFetchBatch(response: FetchBatchResult): string {
+  return wrapUntrusted(
+    [`Fetched ${response.pages.length} pages.`, ...response.pages.flatMap(pageLines)].join('\n'),
+  );
 }
 
 export function formatFetchedPage(response: FetchResult): string {
@@ -236,22 +243,6 @@ export function formatCategoryResults<R extends { title: string; url: string; co
 
   lines.push(wrapUntrusted(body.join('\n')));
   return lines.join('\n').trim();
-}
-
-export function formatImageResults(response: ImageSearchResponse, detail?: DetailLevel): string {
-  return formatCategoryResults(imageCategory, response, detail);
-}
-
-export function formatNewsResults(response: NewsSearchResponse, detail?: DetailLevel): string {
-  return formatCategoryResults(newsCategory, response, detail);
-}
-
-export function formatVideoResults(response: VideoSearchResponse, detail?: DetailLevel): string {
-  return formatCategoryResults(videoCategory, response, detail);
-}
-
-export function formatMusicResults(response: MusicSearchResponse, detail?: DetailLevel): string {
-  return formatCategoryResults(musicCategory, response, detail);
 }
 
 export function formatDoctor(response: DoctorResponse): string {

@@ -2,16 +2,17 @@
 // fetch would ignore the guarded `lookup` when opening the socket.
 import { fetch as undiciFetch } from 'undici';
 import type { Config } from './config.js';
-import { extractArticle, stripToText } from './extract.js';
-import { isRedirect, readCapped, type FetchLike } from './http.js';
+import { extractArticle, stripToText, tidyText } from './extract.js';
+import { isRedirect, readCapped, readCappedBytes, type FetchLike } from './http.js';
 import { toMarkdown, truncateWithMarker } from './markdown.js';
-import { extractPdfContent, readPdfResponse, type PdfExtraction } from './pdf.js';
+import { extractPdfContent, type PdfExtraction } from './pdf.js';
 import { traceHeaders } from './otel.js';
 import type { FetchResult } from './schemas/fetch.js';
 import { assertUrlAllowed, createGuardedDispatcher, type LookupAll } from './ssrf.js';
 import type { PageStore } from './crawl.js';
+import type { Agent } from 'undici';
 
-interface FetchOptions {
+export interface FetchOptions {
   maxChars?: number | undefined;
   offset?: number | undefined;
   outline?: boolean | undefined;
@@ -21,9 +22,44 @@ interface FetchOptions {
   lookup?: LookupAll | undefined;
   /** Crawled-page store: a hit serves the content without network (Stage 3). */
   store?: PageStore | undefined;
+  /** Shared guarded session (see withGuardedSession), owned and closed by the caller;
+   * its guard settings replace `lookup` and config.allowPrivateHosts for this call. */
+  session?: GuardedSession | undefined;
+  /** Caller cancellation (client disconnect, tasks/cancel); joins the timeout. */
+  signal?: AbortSignal | undefined;
 }
 
 export const MAX_REDIRECTS = 5;
+
+/** One SSRF-guarded connection pool bound to the guard settings it was built
+ * with: pre-validation and connect-time lookup can never disagree (anti-rebind). */
+export interface GuardedSession {
+  readonly dispatcher: Agent;
+  readonly guard: { allowPrivateHosts: boolean; lookup?: LookupAll };
+}
+
+function openGuardedSession(
+  config: Pick<Config, 'allowPrivateHosts'>,
+  lookup: LookupAll | undefined,
+): GuardedSession {
+  const guard = { allowPrivateHosts: config.allowPrivateHosts, ...(lookup ? { lookup } : {}) };
+  return { dispatcher: createGuardedDispatcher(guard), guard };
+}
+
+/** Runs `run` with one guarded session so a crawl / deep_search run / batch
+ * fetch reuses keep-alive connections, then closes it. */
+export async function withGuardedSession<T>(
+  config: Pick<Config, 'allowPrivateHosts'>,
+  lookup: LookupAll | undefined,
+  run: (session: GuardedSession) => Promise<T>,
+): Promise<T> {
+  const session = openGuardedSession(config, lookup);
+  try {
+    return await run(session);
+  } finally {
+    await session.dispatcher.close().catch(() => undefined);
+  }
+}
 
 export interface HeadingRef {
   text: string;
@@ -174,24 +210,18 @@ export async function fetchContent(
   const fetchImpl: FetchLike = opts.fetchImpl ?? (undiciFetch as FetchLike);
   const maxChars = opts.maxChars ?? config.maxChars;
   const timeoutMs = opts.timeoutMs ?? config.fetchTimeoutMs;
-  const lookupOpts = opts.lookup ? { lookup: opts.lookup } : {};
-  // Pre-validation and the dispatcher share the same guarded lookup, so both
-  // see the same addresses (anti-rebind).
-  const dispatcher = createGuardedDispatcher({
-    allowPrivateHosts: config.allowPrivateHosts,
-    ...lookupOpts,
-  });
+  const session = opts.session ?? openGuardedSession(config, opts.lookup);
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const signal = opts.signal
+    ? AbortSignal.any([controller.signal, opts.signal])
+    : controller.signal;
   try {
     let initialScheme: string | undefined;
     let current = rawUrl;
     for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
-      const url = await assertUrlAllowed(current, {
-        allowPrivateHosts: config.allowPrivateHosts,
-        ...lookupOpts,
-      });
+      const url = await assertUrlAllowed(current, session.guard);
       if (initialScheme === undefined) initialScheme = url.protocol;
       if (initialScheme === 'https:' && url.protocol === 'http:') {
         throw new FetchError(
@@ -200,13 +230,13 @@ export async function fetchContent(
       }
       const response = await fetchImpl(url.toString(), {
         redirect: 'manual',
-        signal: controller.signal,
+        signal,
         headers: {
           'User-Agent': config.userAgent,
           Accept: 'text/html,application/xhtml+xml,application/pdf',
           ...traceHeaders(),
         },
-        dispatcher,
+        dispatcher: session.dispatcher,
       });
 
       if (isRedirect(response.status)) {
@@ -236,10 +266,17 @@ export async function fetchContent(
       let byline: string | undefined;
       const isPdf = PDF_CONTENT_TYPE.test(contentType);
       if (isPdf) {
-        const data = await readPdfResponse(response, config.maxResponseBytes);
+        const data = await readCappedBytes(response, config.maxResponseBytes);
         let extraction: PdfExtraction;
         try {
-          extraction = await extractPdfContent(data);
+          extraction = await extractPdfContent(data, {
+            // Outline/section scan the whole document; a plain read needs only the window.
+            stopAfterChars:
+              opts.outline === true || opts.section !== undefined
+                ? undefined
+                : Math.max(0, Math.floor(opts.offset ?? 0)) + Math.max(0, Math.floor(maxChars)),
+            signal,
+          });
         } catch (error) {
           // unpdf/pdf.js failures carry internals; surface a sanitized FetchError.
           throw new FetchError(`Failed to parse PDF from ${url.toString()}.`, { cause: error });
@@ -254,7 +291,9 @@ export async function fetchContent(
           const article = extractArticle(body, url.toString());
           extracted = article.contentHtml
             ? toMarkdown(article.contentHtml)
-            : stripToText(article.textContent ?? body);
+            : article.textContent === undefined
+              ? stripToText(body)
+              : tidyText(article.textContent);
           title = article.title;
           byline = article.byline;
         } else {
@@ -279,6 +318,8 @@ export async function fetchContent(
     }
     throw new FetchError(`Too many redirects (max ${MAX_REDIRECTS}).`);
   } catch (error) {
+    if (opts.signal?.aborted)
+      throw new FetchError(`Cancelled while fetching ${rawUrl}.`, { cause: error });
     if (controller.signal.aborted) {
       throw new FetchError(`Timed out after ${timeoutMs} ms while fetching ${rawUrl}.`, {
         cause: error,
@@ -287,6 +328,6 @@ export async function fetchContent(
     throw error;
   } finally {
     clearTimeout(timer);
-    await dispatcher.close().catch(() => undefined);
+    if (opts.session === undefined) await session.dispatcher.close().catch(() => undefined);
   }
 }

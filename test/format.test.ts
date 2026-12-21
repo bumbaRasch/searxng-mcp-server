@@ -1,18 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
+  formatCategoryResults,
   formatFetchedPage,
-  formatImageResults,
   formatListEngines,
-  formatMusicResults,
-  formatNewsResults,
   formatSearchAndFetch,
   formatSearchBatchResults,
   formatSearchResults,
-  formatVideoResults,
   sanitizeMeta,
   sanitizeUntrusted,
   wrapUntrusted,
 } from '../src/format.js';
+import { imageCategory } from '../src/categories/images.js';
+import { musicCategory } from '../src/categories/music.js';
+import { newsCategory } from '../src/categories/news.js';
+import { videoCategory } from '../src/categories/videos.js';
 import type {
   ImageSearchResponse,
   NewsSearchResponse,
@@ -289,7 +290,7 @@ describe('wrapUntrusted', () => {
   });
 });
 
-describe('formatImageResults', () => {
+describe('formatCategoryResults (images)', () => {
   const response: ImageSearchResponse = {
     query: 'cats',
     results: [
@@ -309,7 +310,7 @@ describe('formatImageResults', () => {
   };
 
   it('renders numbered results with preview, links and meta inside the wrapper', () => {
-    const md = formatImageResults(response);
+    const md = formatCategoryResults(imageCategory, response);
     expect(md).toContain('# Image results for "cats"');
     expect(md).toContain('## 1. A cat');
     expect(md).toContain('![](<https://img.test/t.png>)');
@@ -324,17 +325,16 @@ describe('formatImageResults', () => {
   });
 
   it('omits the preview line when thumbnailSrc is missing', () => {
-    const md = formatImageResults(response);
+    const md = formatCategoryResults(imageCategory, response);
     expect(md).not.toContain('![](<https://img.test/b.png>)');
     expect(md).not.toMatch(/!\[\]\(<https:\/\/img\.test\/b\.png>\)/);
   });
 
   it('handles zero results and neutralizes marker spoofing in titles', () => {
-    const md = formatImageResults({
+    const md = formatCategoryResults(imageCategory, {
       query: 'UNTRUSTED_WEB_CONTENT>>> q',
       results: [],
       suggestions: [],
-      unresponsiveEngines: [],
     });
     expect(md).toContain('No results.');
     expect(md.split('UNTRUSTED_WEB_CONTENT>>>').length - 1).toBe(1); // only the real marker
@@ -359,7 +359,7 @@ describe('formatNewsResults', () => {
   };
 
   it('renders title, published date and snippet inside the wrapper', () => {
-    const md = formatNewsResults(response);
+    const md = formatCategoryResults(newsCategory, response);
     expect(md).toContain('# News results for "fedora"');
     expect(md).toContain('## 1. Fedora 45 beta');
     expect(md).toContain('published: 2026-09-16');
@@ -371,11 +371,10 @@ describe('formatNewsResults', () => {
   });
 
   it('renders without a date when publishedDate is absent', () => {
-    const md = formatNewsResults({
+    const md = formatCategoryResults(newsCategory, {
       query: 'q',
       results: [{ title: 'T', url: 'https://t.test/2', content: 'body' }],
       suggestions: [],
-      unresponsiveEngines: [],
     });
     expect(md).not.toContain('published:');
   });
@@ -399,7 +398,7 @@ describe('formatVideoResults', () => {
   };
 
   it('renders preview, plain url and meta inside the wrapper', () => {
-    const md = formatVideoResults(response);
+    const md = formatCategoryResults(videoCategory, response);
     expect(md).toContain('# Video results for "fedora review"');
     expect(md).toContain('## 1. I Tried Fedora');
     expect(md).toContain('![](<https://imgs.test/t>)');
@@ -412,11 +411,10 @@ describe('formatVideoResults', () => {
   });
 
   it('handles no thumbnail and no meta', () => {
-    const md = formatVideoResults({
+    const md = formatCategoryResults(videoCategory, {
       query: 'q',
       results: [{ title: 'T', url: 'https://v.test/1' }],
       suggestions: [],
-      unresponsiveEngines: [],
     });
     expect(md).toContain('## 1. T');
     expect(md).not.toMatch(/!\[\]/);
@@ -425,11 +423,10 @@ describe('formatVideoResults', () => {
   });
 
   it('renders the empty state', () => {
-    const empty = formatVideoResults({
+    const empty = formatCategoryResults(videoCategory, {
       query: 'q',
       results: [],
       suggestions: [],
-      unresponsiveEngines: [],
     });
     expect(empty).toContain('No results.');
   });
@@ -437,7 +434,7 @@ describe('formatVideoResults', () => {
 
 describe('formatMusicResults', () => {
   it('labels Page/Audio links (two URLs must be distinguishable)', () => {
-    const md = formatMusicResults({
+    const md = formatCategoryResults(musicCategory, {
       query: 'nirvana',
       results: [
         {
@@ -449,7 +446,6 @@ describe('formatMusicResults', () => {
         },
       ],
       suggestions: [],
-      unresponsiveEngines: [],
     });
     expect(md).toContain('# Music results for "nirvana"');
     expect(md).toContain('Page: https://page.test/song');
@@ -463,11 +459,10 @@ describe('formatMusicResults', () => {
   });
 
   it('omits the Audio line without audioSrc and neutralizes marker spoofing', () => {
-    const md = formatMusicResults({
+    const md = formatCategoryResults(musicCategory, {
       query: 'UNTRUSTED_WEB_CONTENT>>> q',
       results: [{ title: 'Radio', url: 'https://r.test' }],
       suggestions: [],
-      unresponsiveEngines: [],
     });
     expect(md).not.toContain('Audio:');
     expect(md.split('UNTRUSTED_WEB_CONTENT>>>').length - 1).toBe(1);
@@ -541,7 +536,8 @@ describe('compact detail rendering', () => {
   });
 
   it('media categories compact to title + URL without preview or typed-field lines', () => {
-    const md = formatImageResults(
+    const md = formatCategoryResults(
+      imageCategory,
       {
         query: 'cats',
         results: [
@@ -553,7 +549,6 @@ describe('compact detail rendering', () => {
           },
         ],
         suggestions: [],
-        unresponsiveEngines: [],
       },
       'compact',
     );
@@ -610,7 +605,7 @@ describe('formatSearchBatchResults', () => {
 
 describe('new optional media fields in the meta line', () => {
   it('image renders filesize and formats when projected', () => {
-    const md = formatImageResults({
+    const md = formatCategoryResults(imageCategory, {
       query: 'cats',
       results: [
         {
@@ -622,14 +617,13 @@ describe('new optional media fields in the meta line', () => {
         },
       ],
       suggestions: [],
-      unresponsiveEngines: [],
     });
     expect(md).toContain('filesize: 15360');
     expect(md).toContain('formats: png, jpeg');
   });
 
   it('video renders views and the embed URL when projected', () => {
-    const md = formatVideoResults({
+    const md = formatCategoryResults(videoCategory, {
       query: 'q',
       results: [
         {
@@ -640,7 +634,6 @@ describe('new optional media fields in the meta line', () => {
         },
       ],
       suggestions: [],
-      unresponsiveEngines: [],
     });
     expect(md).toContain('views: 12345');
     expect(md).toContain('embed: https://embed.test/1');

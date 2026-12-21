@@ -108,4 +108,22 @@ describe('readCapped', () => {
     expect(text.endsWith('b')).toBe(true);
     expect(text).toContain('\uFFFD');
   });
+
+  it('decodes with the Content-Type charset, falling back to UTF-8 on unknown labels', async () => {
+    const withType = (contentType: string, bytes: number[]): HttpResponseLike => ({
+      status: 200,
+      ok: true,
+      headers: { get: (name) => (name.toLowerCase() === 'content-type' ? contentType : null) },
+      body: streamOf([new Uint8Array(bytes)]),
+      text: async () => '',
+    });
+    // "Привет" in windows-1251.
+    const cp1251 = [0xcf, 0xf0, 0xe8, 0xe2, 0xe5, 0xf2];
+    await expect(
+      readCapped(withType('text/html; charset=windows-1251', cp1251), 100),
+    ).resolves.toBe('Привет');
+    await expect(readCapped(withType('text/html; charset="bogus-x"', [0x61]), 100)).resolves.toBe(
+      'a',
+    );
+  });
 });

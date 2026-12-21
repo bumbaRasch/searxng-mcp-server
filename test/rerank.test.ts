@@ -57,6 +57,12 @@ describe('rerankScore', () => {
     expect(garbage).toBe(undated);
   });
 
+  it('scores future-dated results like undated ones', () => {
+    const terms = queryTerms('unrelated query');
+    const future = rerankScore(makeResult({ publishedDate: '2099-01-01' }), terms, NOW, []);
+    expect(future).toBe(rerankScore(makeResult({}), terms, NOW, []));
+  });
+
   it('boosts configured domains by suffix match only', () => {
     const terms = queryTerms('unrelated query');
     const boosted = rerankScore(makeResult({ url: 'https://sub.trusted.test/x' }), terms, NOW, [

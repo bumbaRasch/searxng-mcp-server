@@ -211,6 +211,55 @@ describe('search response cache (D9)', () => {
   });
 });
 
+describe('cached in-flight dedupe', () => {
+  it('shares one load across concurrent identical keys and forgets a rejection', async () => {
+    const cache = new TtlCache<string>(128, 60_000);
+    let calls = 0;
+    const load = async () => {
+      calls += 1;
+      await Promise.resolve();
+      return 'v';
+    };
+    const results = await Promise.all([
+      cached(cache, 'GET', 'https://a.test/x', load),
+      cached(cache, 'GET', 'https://a.test/x', load),
+    ]);
+    expect(results).toEqual(['v', 'v']);
+    expect(calls).toBe(1);
+
+    const failing = cached(cache, 'GET', 'https://a.test/y', () => Promise.reject(new Error('no')));
+    await expect(failing).rejects.toThrow('no');
+    await expect(cached(cache, 'GET', 'https://a.test/y', async () => 'ok')).resolves.toBe('ok');
+  });
+
+  it("a waiter never inherits the first caller's cancellation", async () => {
+    const cache = new TtlCache<string>(128, 60_000);
+    const first = cached(cache, 'GET', 'https://a.test/z', () =>
+      Promise.reject(new Error('cancelled')),
+    );
+    const waiter = cached(cache, 'GET', 'https://a.test/z', async () => 'own');
+    await expect(first).rejects.toThrow('cancelled');
+    await expect(waiter).resolves.toBe('own');
+  });
+
+  it('a cancelled waiter stops waiting on the shared load', async () => {
+    const cache = new TtlCache<string>(128, 60_000);
+    let release: (value: string) => void = () => undefined;
+    const first = cached(
+      cache,
+      'GET',
+      'https://a.test/w',
+      () => new Promise<string>((r) => (release = r)),
+    );
+    const caller = new AbortController();
+    const waiter = cached(cache, 'GET', 'https://a.test/w', async () => 'own', caller.signal);
+    caller.abort(new Error('client gone'));
+    await expect(waiter).rejects.toThrow('client gone');
+    release('shared');
+    await expect(first).resolves.toBe('shared');
+  });
+});
+
 describe('ToolDeps cache seam', () => {
   it('handleSearch caches instance-bound GETs supplied via deps.cache', async () => {
     let calls = 0;

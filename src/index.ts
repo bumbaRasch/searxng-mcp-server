@@ -19,7 +19,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
   const argTransport = parseTransportArgv(argv);
   const config = loadConfig(process.env, VERSION, console.error);
   const transport = argTransport ?? config.transport;
-  assertHttpBindSafety(transport, config);
+  assertHttpBindSafety(transport, config, console.error);
   const close = transport === 'http' ? await startHttp(config) : await startStdio(config);
 
   let shuttingDown = false;
@@ -28,9 +28,14 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
     shuttingDown = true;
     // close() waits for in-flight exchanges; bound it so a hung close
     // cannot trap the process until the container SIGKILLs it.
-    setTimeout(() => process.exit(0), config.shutdownTimeoutMs).unref();
+    // Exit 1: orchestrators should see that the grace period ran out.
+    setTimeout(() => process.exit(1), config.shutdownTimeoutMs).unref();
     void close().finally(() => process.exit(0));
   };
+  // Log, don't crash: one stray rejection must not take down every client.
+  process.on('unhandledRejection', (reason) => {
+    console.error('Unhandled rejection:', reason instanceof Error ? reason.message : reason);
+  });
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
 }

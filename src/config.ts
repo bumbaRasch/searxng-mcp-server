@@ -131,7 +131,7 @@ function safesearchDefaultEnv(env: Env, warn: Warn): 0 | 1 | 2 | undefined {
 
 function strEnv(env: Env, key: string, fallback: string): string {
   const raw = env[key];
-  return raw === undefined || raw.trim() === '' ? fallback : raw;
+  return raw === undefined || raw.trim() === '' ? fallback : raw.trim();
 }
 
 /** WHATWG-parse one instance URL; a returned reason explains why it is unusable. */
@@ -298,7 +298,7 @@ export function loadConfig(env: Env, version: string, warn: Warn = () => {}): Co
   }
   if (env.SEARXNG_PASSWORD) config.searxngPassword = env.SEARXNG_PASSWORD;
   if (env.SEARXNG_AUTH_TOKEN && env.SEARXNG_AUTH_TOKEN.trim() !== '') {
-    config.authToken = env.SEARXNG_AUTH_TOKEN;
+    config.authToken = env.SEARXNG_AUTH_TOKEN.trim();
   }
   const synthesisUrl = env.SEARXNG_SYNTHESIS_URL?.trim();
   if (synthesisUrl !== undefined && synthesisUrl !== '') {
@@ -319,10 +319,21 @@ export function loadConfig(env: Env, version: string, warn: Warn = () => {}): Co
 
 /** Non-localhost HTTP without an auth token must refuse to start — checked
  * against the EFFECTIVE transport (env or --transport flag). */
-export function assertHttpBindSafety(transport: Transport, config: Config): void {
-  if (transport === 'http' && !LOCAL_HOSTS.has(config.host) && !config.authToken) {
+export function assertHttpBindSafety(
+  transport: Transport,
+  config: Config,
+  warn?: (message: string) => void,
+): void {
+  if (transport !== 'http' || LOCAL_HOSTS.has(config.host)) return;
+  if (!config.authToken) {
     throw new Error(
       `HOST=${config.host} binds to a non-localhost interface; set SEARXNG_AUTH_TOKEN or bind HOST to 127.0.0.1/localhost/::1`,
+    );
+  }
+  // The Host allowlist is localhost-only by default, so remote clients would all be refused.
+  if (config.allowedHosts.length === 0) {
+    warn?.(
+      `HOST=${config.host} accepts remote connections, but SEARXNG_ALLOWED_HOSTS is empty: requests whose Host header is not localhost will get "Invalid Host". Set it to the hostnames clients use.`,
     );
   }
 }

@@ -93,6 +93,16 @@ describe('startHttpServer (modern Streamable HTTP)', () => {
     expect(response.status).toBe(403);
   });
 
+  it('answers 413 for a body over the SDK adapter limit', async () => {
+    const url = await startServer();
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: 'x'.repeat(4 * 1024 * 1024 + 1),
+    });
+    expect(response.status).toBe(413);
+  });
+
   it('allows an Origin hostname added via SEARXNG_ALLOWED_ORIGINS', async () => {
     const url = await startServer({ allowedOrigins: ['good.example'] });
     const response = await fetch(url, {

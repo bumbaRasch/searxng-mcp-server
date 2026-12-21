@@ -9,12 +9,14 @@
 
 import { isRecord } from './categories/shared.js';
 import { FetchError } from './fetch.js';
-import type { FetchLike } from './http.js';
+import { readCapped, type FetchLike } from './http.js';
 
 const AVAILABILITY_ENDPOINT = 'https://archive.org/wayback/available';
 const AVAILABILITY_TIMEOUT_MS = 10_000;
+/** The availability answer is a tiny JSON object; anything bigger is not it. */
+const AVAILABILITY_MAX_BYTES = 64 * 1024;
 
-const GUARD_REFUSAL = /Refusing to fetch|private or reserved|not allowed/i;
+const GUARD_REFUSAL = /Refusing to fetch|private or reserved|not allowed|Blocked private address/i;
 
 function isGuardRefusal(error: unknown, depth = 2): boolean {
   if (depth < 0 || !(error instanceof Error)) return false;
@@ -57,6 +59,7 @@ function closestSnapshotUrl(parsed: unknown): string | undefined {
 export async function findArchivedSnapshot(
   url: string,
   fetchImpl?: FetchLike,
+  signal?: AbortSignal,
 ): Promise<string | undefined> {
   // Cast bridges @types/node's vendored RequestInit and undici's own types.
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
@@ -65,14 +68,14 @@ export async function findArchivedSnapshot(
   const timer = setTimeout(() => controller.abort(), AVAILABILITY_TIMEOUT_MS);
   try {
     const response = await impl(`${AVAILABILITY_ENDPOINT}?url=${encodeURIComponent(url)}`, {
-      signal: controller.signal,
+      signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal,
       headers: { Accept: 'application/json' },
     });
     if (!response.ok) {
       await response.body?.cancel().catch(() => undefined);
       return undefined;
     }
-    return closestSnapshotUrl(JSON.parse(await response.text()));
+    return closestSnapshotUrl(JSON.parse(await readCapped(response, AVAILABILITY_MAX_BYTES)));
   } catch {
     // No snapshot answer = no fallback; the original error stands.
     return undefined;

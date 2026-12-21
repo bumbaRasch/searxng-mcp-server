@@ -9,8 +9,8 @@
 import { isRecord, truncateText } from './categories/shared.js';
 import { traceHeaders } from './otel.js';
 import type { Config } from './config.js';
-import { fetchContent } from './fetch.js';
-import type { FetchLike } from './http.js';
+import { fetchContent, withGuardedSession, type GuardedSession } from './fetch.js';
+import { readCapped, type FetchLike } from './http.js';
 import type { RefRegistry } from './refs.js';
 import { search, SearxngError, type ClientOptions } from './searxng.js';
 
@@ -54,7 +54,7 @@ async function searchIteration(
   return search(
     config,
     { query, pageno, maxResults: opts.maxResults, rerank: true },
-    { fetchImpl: opts.fetchImpl, cache: opts.cache, refs: opts.refs },
+    { fetchImpl: opts.fetchImpl, cache: opts.cache, refs: opts.refs, signal: opts.signal },
   );
 }
 
@@ -109,7 +109,7 @@ async function synthesize(
       await response.body?.cancel().catch(() => undefined);
       return { note: `Synthesis endpoint answered HTTP ${response.status}; dossier only.` };
     }
-    const parsed: unknown = JSON.parse(await response.text());
+    const parsed: unknown = JSON.parse(await readCapped(response, config.maxResponseBytes));
     const body = isRecord(parsed) ? parsed : {};
     const choice = Array.isArray(body.choices) ? body.choices[0] : undefined;
     const message = (isRecord(choice) ? choice.message : undefined) ?? body.message;
@@ -131,10 +131,21 @@ async function synthesize(
   }
 }
 
-export async function deepSearch(
+export function deepSearch(
   config: Config,
   query: string,
   opts: DeepSearchOptions,
+): Promise<DeepSearchDossier> {
+  return withGuardedSession(config, undefined, (session) =>
+    runDeepSearch(config, query, opts, session),
+  );
+}
+
+async function runDeepSearch(
+  config: Config,
+  query: string,
+  opts: DeepSearchOptions,
+  session: GuardedSession,
 ): Promise<DeepSearchDossier> {
   const sources: DeepSearchDossier['sources'] = [];
   const notes: DeepSearchDossier['notes'] = [];
@@ -148,6 +159,7 @@ export async function deepSearch(
     try {
       response = await searchIteration(config, query, iteration, opts);
     } catch (error) {
+      if (opts.signal?.aborted) throw new DeepSearchCancelled();
       if (error instanceof SearxngError && iteration > 1) break; // later pages exhausted
       throw error;
     }
@@ -157,26 +169,35 @@ export async function deepSearch(
     opts.onProgress?.(
       `iteration ${iteration}/${opts.maxIterations}: fetching up to ${opts.sourcesPerIteration} sources`,
     );
+    if (opts.signal?.aborted) throw new DeepSearchCancelled();
+    const picked: DeepSearchDossier['sources'] = [];
     for (const candidate of candidates.slice(0, opts.sourcesPerIteration)) {
-      if (opts.signal?.aborted) throw new DeepSearchCancelled();
       citedUrls.add(candidate.url);
-      const ref = candidate.ref;
-      if (ref === undefined) continue;
-      sources.push({ ref, url: candidate.url, title: candidate.title });
-      try {
-        const page = await fetchContent(config, candidate.url, {
-          maxChars: EXCERPT_CHARS * 2,
-          fetchImpl: opts.fetchImpl,
-        });
-        notes.push({
-          ref,
-          excerpt: truncateText(page.content.replace(/\n+/g, ' ').trim(), EXCERPT_CHARS),
-        });
-      } catch (error) {
-        const reason = error instanceof Error ? error.message : String(error);
-        notes.push({ ref, excerpt: `Unreadable (${reason})` });
-      }
+      if (candidate.ref === undefined) continue;
+      picked.push({ ref: candidate.ref, url: candidate.url, title: candidate.title });
     }
+    sources.push(...picked);
+    // Concurrent: sources_per_iteration is schema-bounded, so this stays small.
+    const fetched = await Promise.all(
+      picked.map(async ({ ref, url }) => {
+        try {
+          const page = await fetchContent(config, url, {
+            maxChars: EXCERPT_CHARS * 2,
+            fetchImpl: opts.fetchImpl,
+            signal: opts.signal,
+            session,
+          });
+          return {
+            ref,
+            excerpt: truncateText(page.content.replace(/\n+/g, ' ').trim(), EXCERPT_CHARS),
+          };
+        } catch (error) {
+          const reason = error instanceof Error ? error.message : String(error);
+          return { ref, excerpt: `Unreadable (${reason})` };
+        }
+      }),
+    );
+    notes.push(...fetched);
   }
 
   const dossier: DeepSearchDossier = {
