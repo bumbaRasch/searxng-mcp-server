@@ -12,6 +12,8 @@ import {
   truncateText,
   MAX_ARRAY_ITEMS,
   MAX_RESULT_CONTENT_CHARS,
+  domainFilter,
+  type DomainFilterArgs,
 } from './categories/shared.js';
 import type { CategoryDeclaration, CategoryEnvelope } from './categories/types.js';
 import { generalCategory } from './categories/general.js';
@@ -135,15 +137,17 @@ export function mapSearchResponse(
   raw: unknown,
   maxResults: number,
   minScore?: number,
+  domains: DomainFilterArgs = {},
 ): SearchResponse {
+  const inDomains = domainFilter(domains);
   const envelope = buildCategoryEnvelope(
     raw,
     maxResults,
     generalCategory.projectResult,
     // min_score applies to scored items only; unscored ones always pass (D6).
-    minScore === undefined
-      ? undefined
-      : (item) => item.score === undefined || item.score >= minScore,
+    (item) =>
+      (minScore === undefined || item.score === undefined || item.score >= minScore) &&
+      (inDomains?.(item) ?? true),
   );
   const data = isRecord(raw) ? raw : {};
   const answers = (Array.isArray(data.answers) ? data.answers : [])
@@ -446,6 +450,7 @@ export async function search(
     raw,
     rerank ? Number.POSITIVE_INFINITY : effective.maxResults,
     effective.minScore,
+    effective,
   );
   const reranked = rerank
     ? {
@@ -472,7 +477,7 @@ export async function searchBatch(
 }
 
 /** One generic client path for every registry category: fetch, project, envelope (D1). */
-export async function runCategorySearch<R>(
+export async function runCategorySearch<R extends { url: string }>(
   definition: CategoryDeclaration<R>,
   config: Config,
   params: SearchParams,
@@ -480,10 +485,16 @@ export async function runCategorySearch<R>(
 ): Promise<CategoryEnvelope<R>> {
   const effective = applyOperatorDefaults(config, params);
   const raw = await fetchSearchJson(config, effective, opts);
+  const keep = domainFilter(effective);
   if (definition.rank === undefined) {
-    return buildCategoryEnvelope(raw, effective.maxResults, definition.projectResult);
+    return buildCategoryEnvelope<R>(raw, effective.maxResults, definition.projectResult, keep);
   }
-  const envelope = buildCategoryEnvelope(raw, Number.POSITIVE_INFINITY, definition.projectResult);
+  const envelope = buildCategoryEnvelope<R>(
+    raw,
+    Number.POSITIVE_INFINITY,
+    definition.projectResult,
+    keep,
+  );
   const ranked = definition.rank(effective.query, envelope.results, {
     boostDomains: config.rerankBoostDomains,
   });

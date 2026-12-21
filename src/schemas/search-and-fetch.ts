@@ -11,7 +11,7 @@ import {
   safesearchArg,
   timeRangeArg,
 } from '../categories/shared.js';
-import { fetchInput } from './fetch.js';
+import { fetchInput, fetchedPageSchema } from './fetch.js';
 import { searchOutput } from './search.js';
 
 export const searchAndFetchInput = z.object({
@@ -43,18 +43,6 @@ export const searchAndFetchInput = z.object({
   max_chars: fetchInput.shape.max_chars,
 });
 export type SearchAndFetchInput = z.infer<typeof searchAndFetchInput>;
-
-export const fetchedPageSchema = z.object({
-  ref: z.number().int().positive(),
-  url: z.string(),
-  finalUrl: z.string().optional(),
-  title: z.string().optional(),
-  content: z.string().optional(),
-  truncated: z.boolean().optional(),
-  // Present instead of content when the page could not be fetched.
-  error: z.string().optional(),
-});
-export type FetchedPage = z.infer<typeof fetchedPageSchema>;
 
 export const searchAndFetchOutput = z.object({
   ...searchOutput.shape,

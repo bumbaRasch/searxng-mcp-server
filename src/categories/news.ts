@@ -1,14 +1,5 @@
 import * as z from 'zod/v4';
-import {
-  asStringArray,
-  isRecord,
-  sanitizeMeta,
-  truncateText,
-  MAX_ARRAY_ITEMS,
-  MAX_RESULT_CONTENT_CHARS,
-  MAX_TITLE_CHARS,
-  MAX_URL_CHARS,
-} from './shared.js';
+import { asStringArray, isRecord, sanitizeMeta, MAX_ARRAY_ITEMS, projectBase } from './shared.js';
 import { pickPublishedDate, type RawResult } from './general.js';
 import { defineCategory } from './types.js';
 
@@ -25,12 +16,7 @@ function projectResult(value: unknown): Result | undefined {
   if (!isRecord(value)) return undefined;
   const raw: RawResult = value;
   const result: Result = {
-    title: truncateText(typeof raw.title === 'string' ? raw.title : '', MAX_TITLE_CHARS),
-    url: truncateText(typeof raw.url === 'string' ? raw.url : '', MAX_URL_CHARS),
-    content: truncateText(
-      typeof raw.content === 'string' ? raw.content : '',
-      MAX_RESULT_CONTENT_CHARS,
-    ),
+    ...projectBase(raw),
   };
   const publishedDate = pickPublishedDate(raw.publishedDate);
   if (publishedDate !== undefined) result.publishedDate = publishedDate;

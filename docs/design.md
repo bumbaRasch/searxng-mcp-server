@@ -21,7 +21,7 @@ tools:
 - `code_search` — code repositories, packages and container images, developer
   docs and programming Q&A (SearXNG `it` and `q&a` categories), always reranked
   by query relevance before the `max_results` slice.
-- `fetch_content` — fetch a URL or a citation ref (`ref:N`) and return clean
+- `fetch_content` — fetch a URL or a citation ref (`ref:N`), or 2–5 of them via `urls` and return clean
   Markdown for LLM consumption, with `outline`/`section` reading controls
   (D14), offset continuation for long pages, and an opt-in Wayback fallback
   for dead links.
@@ -133,7 +133,11 @@ leaks the string `'None'` for missing dates) and durations through
 A category may also declare an optional `rank(query, results, { boostDomains })`
 hook; when set, `runCategorySearch` projects the whole page, ranks it, and only
 then slices to `max_results` (`code_search` uses it to reuse `src/rerank.ts`).
-The shared order for ranked results is min_score → rerank → `max_results`
+`include_domains`/`exclude_domains` (shared atoms in `categories/shared.ts`,
+host match = exact or subdomain, same rule as the rerank domain boost) filter
+after projection through the `keep` seam of `buildCategoryEnvelope`, so they
+run before the slice and before refs are minted.
+The shared order for ranked results is min_score/domains → rerank → `max_results`
 slice → citation refs minted for delivered results only. `search` (and
 `search_and_fetch`, batch `queries`, `deep_search`) ranks the whole page the
 same way; before this, rerank only reordered the already-cut results.

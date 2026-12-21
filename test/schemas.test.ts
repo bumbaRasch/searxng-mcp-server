@@ -1,11 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import * as z from 'zod/v4';
+import { fetchedPageSchema } from '../src/schemas/fetch.js';
 import { listEnginesInput, listEnginesOutput } from '../src/schemas/list-engines.js';
-import {
-  fetchedPageSchema,
-  searchAndFetchInput,
-  searchAndFetchOutput,
-} from '../src/schemas/search-and-fetch.js';
+import { searchAndFetchInput, searchAndFetchOutput } from '../src/schemas/search-and-fetch.js';
 import { searchInput, searchOutput, searchToolOutput } from '../src/schemas/search.js';
 import { toSearchParams } from '../src/schemas/mappers.js';
 import {

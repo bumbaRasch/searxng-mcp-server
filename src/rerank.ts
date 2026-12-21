@@ -39,7 +39,7 @@ function overlapRatio(terms: string[], text: string): number {
   return hits / terms.length;
 }
 
-function hostOf(url: string): string {
+export function hostOf(url: string): string {
   try {
     return new URL(url).hostname.toLowerCase();
   } catch {
@@ -58,11 +58,13 @@ function freshness(publishedDate: string | undefined, now: number): number {
   return Math.max(0, 1 - Math.max(0, ageDays) / FRESHNESS_HORIZON_DAYS);
 }
 
+/** Exact host or any subdomain of one of the (lowercase) domains. */
+export function hostMatches(hostname: string, domains: string[]): boolean {
+  return domains.some((domain) => hostname === domain || hostname.endsWith(`.${domain}`));
+}
+
 function domainBoostOf(hostname: string, boostDomains: string[]): number {
-  const boosted = boostDomains.some(
-    (domain) => hostname === domain || hostname.endsWith(`.${domain}`),
-  );
-  return boosted ? DOMAIN_BOOST : 0;
+  return hostMatches(hostname, boostDomains) ? DOMAIN_BOOST : 0;
 }
 
 export function rerankScore(

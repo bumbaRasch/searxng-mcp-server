@@ -8,6 +8,7 @@ import {
   MAX_RESULT_CONTENT_CHARS,
   MAX_TITLE_CHARS,
   MAX_URL_CHARS,
+  projectBase,
 } from './shared.js';
 import { defineCategory } from './types.js';
 
@@ -50,15 +51,10 @@ type Result = z.infer<typeof resultSchema>;
 
 function projectResult(value: unknown): Result | undefined {
   const raw: RawResult = isRecord(value) ? value : {};
-  const url = typeof raw.url === 'string' ? truncateText(raw.url, MAX_URL_CHARS) : '';
+  const url = typeof raw.url === 'string' ? raw.url : '';
   if (url === '') return undefined; // a result without a URL is unusable
   const result: Result = {
-    title: truncateText(typeof raw.title === 'string' ? raw.title : '', MAX_TITLE_CHARS),
-    url,
-    content: truncateText(
-      typeof raw.content === 'string' ? raw.content : '',
-      MAX_RESULT_CONTENT_CHARS,
-    ),
+    ...projectBase(raw),
   };
   if (typeof raw.engine === 'string') result.engine = truncateText(raw.engine, MAX_TITLE_CHARS);
   if (Array.isArray(raw.engines))

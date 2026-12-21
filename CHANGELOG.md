@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Docker image on GHCR** — each release publishes a multi-arch (amd64/arm64) `ghcr.io/bumbarasch/searxng-mcp-server` image with provenance and SBOM attestations.
+- **`fetch_content` accepts `urls` (2–5)** — fetched concurrently through the SSRF-guarded pipeline; output is `pages[]` with per-URL error entries (same entry shape as `search_and_fetch`). `search_and_fetch` now shares that per-page path, so it also honors `archive` fallback and the page store. `ref:0` and zero-padded refs are no longer parsed as refs.
+- **`include_domains` / `exclude_domains`** on `search` (incl. batch) and every `*_search` tool — host or subdomain match, applied after projection and before the `max_results` cut and ref minting.
 
 ### Fixed
 

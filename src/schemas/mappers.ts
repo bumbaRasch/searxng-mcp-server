@@ -1,5 +1,5 @@
 import * as z from 'zod/v4';
-import { timeRangeArg, type DetailLevel } from '../categories/shared.js';
+import { timeRangeArg, type DetailLevel, type DomainFilterArgs } from '../categories/shared.js';
 import { type searchInput, type SearchInput } from './search.js';
 
 /** Internal search parameters: tool args (snake_case) mapped to camelCase. */
@@ -17,7 +17,7 @@ export type SearchParams = {
   maxResults: number;
   minScore?: number | undefined;
   rerank?: boolean | undefined;
-};
+} & DomainFilterArgs;
 
 /** Tool arguments shared by every category tool, time_range included when supported. */
 export interface CategoryToolInput {
@@ -29,6 +29,8 @@ export interface CategoryToolInput {
   max_results: number;
   time_range?: TimeRange | undefined;
   detail?: DetailLevel | undefined;
+  include_domains?: string[] | undefined;
+  exclude_domains?: string[] | undefined;
 }
 
 function mapCommonParams(input: CategoryToolInput): SearchParams {
@@ -39,6 +41,8 @@ function mapCommonParams(input: CategoryToolInput): SearchParams {
     pageno: input.pageno,
     safesearch: input.safesearch,
     maxResults: input.max_results,
+    includeDomains: input.include_domains,
+    excludeDomains: input.exclude_domains,
   };
 }
 
@@ -56,6 +60,8 @@ export function toSearchParams(input: SearchInput): SearchParams {
     maxResults: input.max_results,
     minScore: input.min_score,
     rerank: input.rerank,
+    includeDomains: input.include_domains,
+    excludeDomains: input.exclude_domains,
   };
 }
 
