@@ -192,7 +192,7 @@ to the pre-aggregation output.
 | `src/observability.ts` | `config://searxng` and `stats://engines/errors` resources (Stage 2), defensively projected |
 | `src/crawl.ts` | `crawl_site` (Stage 3): BFS over guarded fetches, robots prefix matching, bounded `PageStore` (`sharedPages`) |
 | `src/archive.ts` | Wayback fallback (Stage 3): dead-link classification + availability-API lookup; policy refusals never trigger it |
-| `src/tasks.ts` | `io.modelcontextprotocol/tasks` (Stage 4): store (UUIDv4 ids, immutable terminal states, cooperative cancellation, TTL + bounds) + the wire side — `CreateTaskResult` construction (field passthrough verified against SDK v2.3.1), `tasks/get`/`tasks/cancel` handlers, `-32021` capability gate |
+| `src/tasks.ts` | `io.modelcontextprotocol/tasks` (Stage 4): store (UUIDv4 ids, immutable terminal states, cooperative cancellation, TTL + bounds) + the wire side — `CreateTaskResult` construction (field passthrough verified against SDK v2.6.0), `tasks/get`/`tasks/cancel` handlers, `-32021` capability gate |
 | `src/deep-search.ts` | `deep_search` loop (Stage 4): search → select → guarded fetch → dossier; optional OpenAI-compatible/Ollama synthesis |
 | `src/skills.ts` | built-in skills (Stage 5): Agent Skills-format bodies as `skill://` resources + `skills/list`/`skills/get` with sha256 manifests |
 | `src/apps.ts` | MCP Apps gallery (Stage 6): `ui://` HTML resource + `GALLERY_TOOL_META` linking image/video tools |

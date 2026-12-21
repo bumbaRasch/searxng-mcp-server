@@ -176,7 +176,7 @@ export function declaresTasksCapability(envelope: unknown): boolean {
 }
 
 /** Wire shape of a CreateTaskResult (resultType: "task"). Extra fields ride
- * through the SDK's CallToolResult passthrough (verified against SDK v2.3.1). */
+ * through the SDK's CallToolResult passthrough (verified against SDK v2.6.0). */
 export interface CreateTaskWireResult {
   content: { type: 'text'; text: string }[];
   resultType: 'task';
