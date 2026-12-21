@@ -6,9 +6,8 @@ import {
   truncateText,
   MAX_ARRAY_ITEMS,
   MAX_AUTHOR_CHARS,
-  MAX_RESULT_CONTENT_CHARS,
-  MAX_TITLE_CHARS,
   MAX_URL_CHARS,
+  projectBase,
 } from './shared.js';
 import { pickPublishedDate } from './general.js';
 import { defineCategory } from './types.js';
@@ -68,12 +67,7 @@ function projectResult(value: unknown): Result | undefined {
   const url = typeof raw.url === 'string' ? raw.url : '';
   if (url === '') return undefined; // a paper without a link is unusable
   const result: Result = {
-    title: truncateText(typeof raw.title === 'string' ? raw.title : '', MAX_TITLE_CHARS),
-    url: truncateText(url, MAX_URL_CHARS),
-    content: truncateText(
-      typeof raw.content === 'string' ? raw.content : '',
-      MAX_RESULT_CONTENT_CHARS,
-    ),
+    ...projectBase(raw),
   };
   if (Array.isArray(raw.authors)) {
     const authors = asStringArray(raw.authors)

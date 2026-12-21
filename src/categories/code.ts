@@ -7,10 +7,9 @@ import {
   truncateText,
   MAX_ARRAY_ITEMS,
   MAX_AUTHOR_CHARS,
-  MAX_RESULT_CONTENT_CHARS,
   MAX_SOURCE_CHARS,
-  MAX_TITLE_CHARS,
   MAX_URL_CHARS,
+  projectBase,
 } from './shared.js';
 import { pickPublishedDate } from './general.js';
 import { defineCategory } from './types.js';
@@ -71,12 +70,7 @@ function projectResult(value: unknown): Result | undefined {
   const url = typeof raw.url === 'string' ? raw.url : '';
   if (url === '') return undefined;
   const result: Result = {
-    title: truncateText(typeof raw.title === 'string' ? raw.title : '', MAX_TITLE_CHARS),
-    url: truncateText(url, MAX_URL_CHARS),
-    content: truncateText(
-      typeof raw.content === 'string' ? raw.content : '',
-      MAX_RESULT_CONTENT_CHARS,
-    ),
+    ...projectBase(raw),
   };
   const packageName = projectField(raw.package_name, MAX_SOURCE_CHARS);
   if (packageName !== undefined) result.packageName = packageName;

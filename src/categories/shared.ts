@@ -142,6 +142,29 @@ export function sanitizeMeta(text: string): string {
   return sanitizeUntrusted(text.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, ' '));
 }
 
+type RawBase = { title?: unknown; url?: unknown; content?: unknown };
+
+function boundedString(value: unknown, max: number): string {
+  return truncateText(typeof value === 'string' ? value : '', max);
+}
+
+/** The bounded title/url every category projector starts from. */
+export function projectTitleUrl(raw: RawBase): { title: string; url: string } {
+  return {
+    title: boundedString(raw.title, MAX_TITLE_CHARS),
+    url: boundedString(raw.url, MAX_URL_CHARS),
+  };
+}
+
+/** Title/url plus the bounded snippet shared by the text-like categories. */
+export function projectBase(raw: RawBase): {
+  title: string;
+  url: string;
+  content: string;
+} {
+  return { ...projectTitleUrl(raw), content: boundedString(raw.content, MAX_RESULT_CONTENT_CHARS) };
+}
+
 function projectUnresponsive(value: unknown): [string, string] | undefined {
   if (!Array.isArray(value) || value.length === 0) return undefined;
   const engine = value[0];
