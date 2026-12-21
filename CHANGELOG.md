@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **SearXNG image 2026.11.21 → 2026.12.20** (`docker-compose.yml`); both e2e suites pass against it.
+
 ## [2.0.0] - 2026-12-21
 
 ### Breaking
