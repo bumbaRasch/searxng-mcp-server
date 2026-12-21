@@ -2,7 +2,7 @@
 // fetch would ignore the guarded `lookup` when opening the socket.
 import { fetch as undiciFetch } from 'undici';
 import type { Config } from './config.js';
-import { extractArticle, stripToText } from './extract.js';
+import { extractArticle, stripToText, tidyText } from './extract.js';
 import { isRedirect, readCapped, readCappedBytes, type FetchLike } from './http.js';
 import { toMarkdown, truncateWithMarker } from './markdown.js';
 import { extractPdfContent, type PdfExtraction } from './pdf.js';
@@ -256,7 +256,9 @@ export async function fetchContent(
           const article = extractArticle(body, url.toString());
           extracted = article.contentHtml
             ? toMarkdown(article.contentHtml)
-            : stripToText(article.textContent ?? body);
+            : article.textContent === undefined
+              ? stripToText(body)
+              : tidyText(article.textContent);
           title = article.title;
           byline = article.byline;
         } else {
