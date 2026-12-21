@@ -3,9 +3,9 @@
 import { fetch as undiciFetch } from 'undici';
 import type { Config } from './config.js';
 import { extractArticle, stripToText } from './extract.js';
-import { isRedirect, readCapped, type FetchLike } from './http.js';
+import { isRedirect, readCapped, readCappedBytes, type FetchLike } from './http.js';
 import { toMarkdown, truncateWithMarker } from './markdown.js';
-import { extractPdfContent, readPdfResponse, type PdfExtraction } from './pdf.js';
+import { extractPdfContent, type PdfExtraction } from './pdf.js';
 import { traceHeaders } from './otel.js';
 import type { FetchResult } from './schemas/fetch.js';
 import { assertUrlAllowed, createGuardedDispatcher, type LookupAll } from './ssrf.js';
@@ -238,7 +238,7 @@ export async function fetchContent(
       let byline: string | undefined;
       const isPdf = PDF_CONTENT_TYPE.test(contentType);
       if (isPdf) {
-        const data = await readPdfResponse(response, config.maxResponseBytes);
+        const data = await readCappedBytes(response, config.maxResponseBytes);
         let extraction: PdfExtraction;
         try {
           extraction = await extractPdfContent(data);
