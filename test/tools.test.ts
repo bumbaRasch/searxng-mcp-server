@@ -9,7 +9,7 @@ import type { LookupAll } from '../src/ssrf.js';
 import { crawlInput } from '../src/schemas/crawl.js';
 import { deepSearchInput } from '../src/schemas/deep-search.js';
 import { doctorInput, doctorOutput } from '../src/schemas/doctor.js';
-import { fetchInput, fetchOutput } from '../src/schemas/fetch.js';
+import { fetchBatchOutput, fetchInput, fetchOutput } from '../src/schemas/fetch.js';
 import { listEnginesOutput } from '../src/schemas/list-engines.js';
 import { searchAndFetchInput, searchAndFetchOutput } from '../src/schemas/search-and-fetch.js';
 import { searchInput, searchOutput, searchToolOutput } from '../src/schemas/search.js';
@@ -212,6 +212,27 @@ describe('handleFetch', () => {
     expect(result.isError).toBeUndefined();
     expect(result.content[0]?.text).toContain('Source: https://x.test/doc');
     expect(fetchOutput.safeParse(result.structuredContent).success).toBe(true);
+  });
+
+  it('urls fetches concurrently with per-URL error entries (SSRF, unknown ref)', async () => {
+    const urls = ['https://x.test/doc', 'http://127.0.0.1:8888/x', 'ref:424242'];
+    const result = await handleFetch(
+      makeConfig({ allowPrivateHosts: false }),
+      fetchInput.parse({ urls }),
+      {
+        fetchImpl: docFetch,
+        refs: new RefRegistry(),
+        lookup: async (host) => [
+          { address: host === 'x.test' ? '93.184.216.34' : '127.0.0.1', family: 4 },
+        ],
+      },
+    );
+    expect(result.isError).toBeUndefined();
+    const { pages } = fetchBatchOutput.parse(result.structuredContent);
+    expect(pages.map((page) => page.error === undefined)).toEqual([true, false, false]);
+    expect(pages[2]?.error).toMatch(/Unknown ref:424242/);
+    expect(fetchInput.safeParse({ urls, url: 'https://x.test' }).success).toBe(false);
+    expect(fetchInput.safeParse({ urls: urls.slice(0, 2), outline: true }).success).toBe(false);
   });
 
   it('returns isError when the URL is invalid', async () => {

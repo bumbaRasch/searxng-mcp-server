@@ -470,11 +470,11 @@ export async function runCategorySearch<R extends { url: string }>(
 ): Promise<CategoryEnvelope<R>> {
   const effective = applyOperatorDefaults(config, params);
   const raw = await fetchSearchJson(config, effective, opts);
-  const keep = domainFilter<R>(effective);
+  const keep = domainFilter(effective);
   if (definition.rank === undefined) {
-    return buildCategoryEnvelope(raw, effective.maxResults, definition.projectResult, keep);
+    return buildCategoryEnvelope<R>(raw, effective.maxResults, definition.projectResult, keep);
   }
-  const envelope = buildCategoryEnvelope(
+  const envelope = buildCategoryEnvelope<R>(
     raw,
     Number.POSITIVE_INFINITY,
     definition.projectResult,

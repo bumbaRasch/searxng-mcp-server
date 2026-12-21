@@ -21,7 +21,7 @@ tools:
 - `code_search` — code repositories, packages and container images, developer
   docs and programming Q&A (SearXNG `it` and `q&a` categories), always reranked
   by query relevance before the `max_results` slice.
-- `fetch_content` — fetch a URL or a citation ref (`ref:N`) and return clean
+- `fetch_content` — fetch a URL or a citation ref (`ref:N`), or 2–5 of them via `urls` and return clean
   Markdown for LLM consumption, with `outline`/`section` reading controls
   (D14), offset continuation for long pages, and an opt-in Wayback fallback
   for dead links.

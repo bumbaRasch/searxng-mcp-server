@@ -75,10 +75,10 @@ export interface DomainFilterArgs {
 
 /** Result predicate for include/exclude domains; undefined when neither is set.
  * Hosts are compared lowercase (the schema lowercases the lists, hostOf the URL). */
-export function domainFilter<T extends { url: string }>({
+export function domainFilter({
   includeDomains,
   excludeDomains,
-}: DomainFilterArgs): ((item: T) => boolean) | undefined {
+}: DomainFilterArgs): ((item: { url: string }) => boolean) | undefined {
   const include = includeDomains?.length ? includeDomains : undefined;
   const exclude = excludeDomains?.length ? excludeDomains : undefined;
   if (include === undefined && exclude === undefined) return undefined;
