@@ -1,8 +1,6 @@
 // PDF branch of fetch_content (D4): unpdf's serverless pdf.js build — no native
-// deps, no worker config. readCapped() decodes UTF-8, which loses binary bytes,
-// so PDF responses are read as capped raw bytes here instead.
+// deps, no worker config. Callers read the body with readCappedBytes().
 import { extractText, getDocumentProxy, getMeta } from 'unpdf';
-import type { HttpResponseLike } from './http.js';
 
 export interface PdfExtraction {
   content: string;
@@ -11,39 +9,6 @@ export interface PdfExtraction {
 }
 
 type PdfDocument = Awaited<ReturnType<typeof getDocumentProxy>>;
-
-function byteLimitError(limit: number): Error {
-  return new Error(`Response exceeds the ${limit} byte limit.`);
-}
-
-export async function readPdfResponse(
-  response: HttpResponseLike,
-  limit: number,
-): Promise<Uint8Array> {
-  const reader = response.body?.getReader();
-  if (!reader) throw new Error('PDF response has no readable body stream.');
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (value) {
-      total += value.byteLength;
-      if (total > limit) {
-        await reader.cancel();
-        throw byteLimitError(limit);
-      }
-      chunks.push(value);
-    }
-  }
-  const bytes = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return bytes;
-}
 
 // Metadata is best-effort (D4): a broken Info dictionary never fails the tool.
 async function pdfTitle(pdf: PdfDocument): Promise<string | undefined> {
@@ -58,15 +23,34 @@ async function pdfTitle(pdf: PdfDocument): Promise<string | undefined> {
   }
 }
 
-export async function extractPdfContent(data: Uint8Array): Promise<PdfExtraction> {
-  // Fresh copy: pdf.js may transfer the backing buffer it is handed.
-  const pdf = await getDocumentProxy(new Uint8Array(data));
+export interface PdfExtractOptions {
+  /** Stop once the extracted content exceeds this many chars (pages are read
+   * one at a time); omitted → every page (outline/section need the whole document). */
+  stopAfterChars?: number | undefined;
+  /** Checked between pages; an abort rejects. */
+  signal?: AbortSignal | undefined;
+}
+
+export async function extractPdfContent(
+  data: Uint8Array,
+  opts: PdfExtractOptions = {},
+): Promise<PdfExtraction> {
+  opts.signal?.throwIfAborted();
+  // pdf.js takes ownership of `data` (unpdf docs): callers pass freshly read bytes.
+  const pdf = await getDocumentProxy(data);
   try {
-    const { totalPages, text } = await extractText(pdf, { mergePages: false });
-    // mergePages: false documents a per-page array; tolerate a merged string.
-    const pages = typeof text === 'string' ? [text] : text;
-    const sections = pages.map((page, index) => `[Page ${index + 1}]\n${page.trim()}`);
-    const result: PdfExtraction = { content: sections.join('\n\n'), pages: totalPages };
+    const sections: string[] = [];
+    let length = 0;
+    for (let page = 1; page <= pdf.numPages; page += 1) {
+      opts.signal?.throwIfAborted();
+      const { text } = await extractText(pdf, { pages: [page], mergePages: false });
+      // mergePages: false documents a per-page array; tolerate a merged string.
+      const section = `[Page ${page}]\n${(typeof text === 'string' ? text : text.join('\n')).trim()}`;
+      sections.push(section);
+      length += section.length + (sections.length > 1 ? 2 : 0);
+      if (opts.stopAfterChars !== undefined && length > opts.stopAfterChars) break;
+    }
+    const result: PdfExtraction = { content: sections.join('\n\n'), pages: pdf.numPages };
     const title = await pdfTitle(pdf);
     if (title) result.title = title;
     return result;

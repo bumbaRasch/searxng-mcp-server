@@ -9,9 +9,10 @@
  */
 
 import type { Config } from './config.js';
-import { FetchError, fetchContent } from './fetch.js';
+import { FetchError, fetchContent, withGuardedDispatcher } from './fetch.js';
 import type { FetchLike } from './http.js';
 import type { LookupAll } from './ssrf.js';
+import type { Agent } from 'undici';
 import type { RefRegistry } from './refs.js';
 import type { CrawlResponse } from './schemas/crawl.js';
 import { truncateText } from './categories/shared.js';
@@ -138,6 +139,7 @@ async function loadRobotsPolicy(
   config: Config,
   seed: string,
   opts: CrawlOptions,
+  dispatcher: Agent,
 ): Promise<RobotsPolicy> {
   try {
     const robotsUrl = new URL('/', seed).origin + '/robots.txt';
@@ -145,6 +147,7 @@ async function loadRobotsPolicy(
       maxChars: ROBOTS_MAX_CHARS,
       fetchImpl: opts.fetchImpl,
       lookup: opts.lookup,
+      dispatcher,
     });
     return parseRobots(robots.content);
   } catch {
@@ -181,7 +184,19 @@ export async function crawlSite(
   if (seedUrl.protocol !== 'http:' && seedUrl.protocol !== 'https:') {
     throw new FetchError('Only http/https seed URLs are supported.');
   }
-  const robots = await loadRobotsPolicy(config, rawSeed, opts);
+  return withGuardedDispatcher(config, opts.lookup, (dispatcher) =>
+    crawlPages(config, rawSeed, seedUrl, opts, dispatcher),
+  );
+}
+
+async function crawlPages(
+  config: Config,
+  rawSeed: string,
+  seedUrl: URL,
+  opts: CrawlOptions,
+  dispatcher: Agent,
+): Promise<CrawlResponse> {
+  const robots = await loadRobotsPolicy(config, rawSeed, opts, dispatcher);
   if (!robots.allows(rawSeed)) {
     throw new FetchError(`The seed URL is disallowed by the site's robots.txt.`);
   }
@@ -204,6 +219,7 @@ export async function crawlSite(
         fetchImpl: opts.fetchImpl,
         lookup: opts.lookup,
         signal: opts.signal,
+        dispatcher,
       });
     } catch {
       // A dead page contributes nothing to the manifest; the crawl continues.

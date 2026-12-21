@@ -9,7 +9,8 @@
 import { isRecord, truncateText } from './categories/shared.js';
 import { traceHeaders } from './otel.js';
 import type { Config } from './config.js';
-import { fetchContent } from './fetch.js';
+import { fetchContent, withGuardedDispatcher } from './fetch.js';
+import type { Agent } from 'undici';
 import { readCapped, type FetchLike } from './http.js';
 import type { RefRegistry } from './refs.js';
 import { search, SearxngError, type ClientOptions } from './searxng.js';
@@ -131,10 +132,21 @@ async function synthesize(
   }
 }
 
-export async function deepSearch(
+export function deepSearch(
   config: Config,
   query: string,
   opts: DeepSearchOptions,
+): Promise<DeepSearchDossier> {
+  return withGuardedDispatcher(config, undefined, (dispatcher) =>
+    runDeepSearch(config, query, opts, dispatcher),
+  );
+}
+
+async function runDeepSearch(
+  config: Config,
+  query: string,
+  opts: DeepSearchOptions,
+  dispatcher: Agent,
 ): Promise<DeepSearchDossier> {
   const sources: DeepSearchDossier['sources'] = [];
   const notes: DeepSearchDossier['notes'] = [];
@@ -174,6 +186,7 @@ export async function deepSearch(
             maxChars: EXCERPT_CHARS * 2,
             fetchImpl: opts.fetchImpl,
             signal: opts.signal,
+            dispatcher,
           });
           return {
             ref,

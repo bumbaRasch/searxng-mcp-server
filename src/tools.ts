@@ -11,7 +11,11 @@ import type { Config } from './config.js';
 import { crawlSite, sharedPages, type PageStore } from './crawl.js';
 import { deepSearch, DeepSearchCancelled, type DeepSearchDossier } from './deep-search.js';
 import { runDoctor } from './doctor.js';
-import { fetchContent } from './fetch.js';
+import {
+  fetchContent,
+  withGuardedDispatcher,
+  type FetchOptions as FetchContentOptions,
+} from './fetch.js';
 import { isDeadLinkError, findArchivedSnapshot } from './archive.js';
 import {
   formatCategoryResults,
@@ -173,10 +177,10 @@ async function fetchWithArchiveFallback(
   url: string,
   args: FetchOptions,
   deps: ToolDeps,
-  signal?: AbortSignal,
+  io: FetchIo = {},
 ): Promise<FetchResult> {
   const opts = {
-    signal,
+    ...io,
     maxChars: args.max_chars,
     offset: args.offset,
     outline: args.outline,
@@ -191,7 +195,7 @@ async function fetchWithArchiveFallback(
   } catch (error) {
     const archiveEnabled = args.archive ?? config.archiveFallback;
     if (!archiveEnabled || !isDeadLinkError(error)) throw error;
-    if (signal?.aborted) throw error;
+    if (io.signal?.aborted) throw error;
     const snapshot = await findArchivedSnapshot(url, deps.fetchImpl);
     if (snapshot === undefined) throw error;
     const result = await fetchContent(config, snapshot, opts);
@@ -199,6 +203,9 @@ async function fetchWithArchiveFallback(
     return result;
   }
 }
+
+/** Per-call I/O shared by every page of one tool call: cancellation and one guarded dispatcher. */
+type FetchIo = Pick<FetchContentOptions, 'signal' | 'dispatcher'>;
 
 const unknownRefMessage = (ref: number) =>
   `Unknown ref:${ref}. Refs are session-scoped and may expire; run a fresh search and cite a ref from its results.`;
@@ -209,7 +216,7 @@ async function fetchPage(
   target: string,
   args: FetchOptions,
   deps: ToolDeps,
-  signal?: AbortSignal,
+  io: FetchIo = {},
 ): Promise<FetchedPage> {
   const refs = deps.refs ?? sharedRefs;
   const refMatch = REF_ARG.exec(target.trim());
@@ -221,7 +228,7 @@ async function fetchPage(
   const resolved = url ?? target;
   const ref = cited ?? refs.assign(resolved);
   try {
-    const page = await fetchWithArchiveFallback(config, resolved, args, deps, signal);
+    const page = await fetchWithArchiveFallback(config, resolved, args, deps, io);
     const entry: FetchedPage = {
       ref,
       url: resolved,
@@ -246,8 +253,9 @@ export async function handleFetch(
   const target = args.url ?? '';
   try {
     if (args.urls !== undefined) {
-      const pages = await Promise.all(
-        args.urls.map((url) => fetchPage(config, url, args, deps, signal)),
+      const { urls } = args;
+      const pages = await withGuardedDispatcher(config, deps.lookup, (dispatcher) =>
+        Promise.all(urls.map((url) => fetchPage(config, url, args, deps, { signal, dispatcher }))),
       );
       return {
         content: [{ type: 'text', text: formatFetchBatch({ pages }) }],
@@ -267,7 +275,7 @@ export async function handleFetch(
       }
       url = resolved;
     }
-    const result = await fetchWithArchiveFallback(config, url, args, deps, signal);
+    const result = await fetchWithArchiveFallback(config, url, args, deps, { signal });
     return {
       content: [{ type: 'text', text: formatFetchedPage(result) }],
       structuredContent: sanitizeStructured(result),
@@ -435,10 +443,14 @@ async function fetchTopPages(
   deps: ToolDeps,
   signal?: AbortSignal,
 ): Promise<FetchedPage[]> {
-  return Promise.all(
-    results
-      .slice(0, fetchTop)
-      .map((result) => fetchPage(config, result.url, { max_chars: maxChars }, deps, signal)),
+  return withGuardedDispatcher(config, deps.lookup, (dispatcher) =>
+    Promise.all(
+      results
+        .slice(0, fetchTop)
+        .map((result) =>
+          fetchPage(config, result.url, { max_chars: maxChars }, deps, { signal, dispatcher }),
+        ),
+    ),
   );
 }
 

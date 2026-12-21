@@ -180,7 +180,7 @@ to the pre-aggregation output.
 | `src/http.ts` | `FetchLike`/`HttpResponseLike` seams + capped stream reading |
 | `src/ssrf.ts` | IP classification + guarded undici dispatcher (anti-rebind) |
 | `src/fetch.ts` | fetch orchestration: redirect loop + SSRF wiring + HTML/PDF extraction pipeline (D17: HTML-only Readability, other textual bodies verbatim) + offset windows + heading scan/section slice (D14) |
-| `src/pdf.ts` | PDF branch of `fetch_content`: capped raw-byte reader + unpdf text extraction (`[Page N]` sections) |
+| `src/pdf.ts` | PDF branch of `fetch_content`: unpdf text extraction (`[Page N]` sections), page by page so it stops once the requested window is covered and honours the abort signal; bytes come from `readCappedBytes` in `src/http.ts` |
 | `src/extract.ts` | Readability extraction, DOM cleaning/absolutization, text stripping; guards tagless input that parses without a `documentElement` (D17) |
 | `src/markdown.ts` | turndown HTML→Markdown + output truncation |
 | `src/format.ts` | Markdown rendering + untrusted-content wrapping/sanitization + tool error text |
