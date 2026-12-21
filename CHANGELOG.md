@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-21
+
+### Breaking
+
+- `fetch_content` (`urls`) and `search_and_fetch` page entries are a read/failed union: a failed page is `{url, error}` and carries `ref` only when the input was `ref:N`.
+- `ref:0` and zero-padded refs are no longer parsed as refs.
+- Terminal tasks expire after `ttlMs` like working ones.
+- `search_and_fetch` pages now honor the Wayback `archive` fallback and the crawl page store.
+
 ### Added
 
 - **Docker image on GHCR** — each release publishes a multi-arch (amd64/arm64) `ghcr.io/bumbarasch/searxng-mcp-server` image with provenance and SBOM attestations.
@@ -412,7 +421,8 @@ No 0.3.x compatibility shims (pre-1.0 minor, per the release policy):
 - Bundled SearXNG Docker stack (pinned image, loopback-only) and end-to-end verification script.
 - 260 unit tests, CI matrix (Node 22.19/24/26), type-aware linting, coverage.
 
-[Unreleased]: https://github.com/bumbaRasch/searxng-mcp-server/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/bumbaRasch/searxng-mcp-server/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/bumbaRasch/searxng-mcp-server/compare/v1.1.0...v2.0.0
 [1.1.0]: https://github.com/bumbaRasch/searxng-mcp-server/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/bumbaRasch/searxng-mcp-server/compare/v0.5.2...v1.0.1
 [0.5.2]: https://github.com/bumbaRasch/searxng-mcp-server/compare/v0.5.1...v0.5.2
