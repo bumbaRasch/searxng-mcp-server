@@ -8,7 +8,6 @@
  * group; no Allow-precedence or wildcard rules).
  */
 
-import { isRecord } from './categories/shared.js';
 import type { Config } from './config.js';
 import { FetchError, fetchContent } from './fetch.js';
 import type { FetchLike } from './http.js';
@@ -205,9 +204,4 @@ export async function crawlSite(
     }
   }
   return { seed: rawSeed, crawled: pages.length, pages };
-}
-
-/** Shape guard reused by tests: a crawl response is a record with pages. */
-export function isCrawlResponse(value: unknown): value is CrawlResponse {
-  return isRecord(value) && Array.isArray(value.pages);
 }

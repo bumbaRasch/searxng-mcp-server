@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   crawlSite,
   extractMarkdownLinks,
-  isCrawlResponse,
   PageStore,
   parseRobots,
   type StoredPage,
@@ -227,11 +226,5 @@ describe('crawlSite input validation and helpers', () => {
 
   it('robots policy refuses unparsable URLs', () => {
     expect(parseRobots('').allows('not a url')).toBe(false);
-  });
-
-  it('isCrawlResponse shape guard', () => {
-    expect(isCrawlResponse({ pages: [] })).toBe(true);
-    expect(isCrawlResponse({ pages: 'no' })).toBe(false);
-    expect(isCrawlResponse('x')).toBe(false);
   });
 });
