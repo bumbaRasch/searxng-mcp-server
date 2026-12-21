@@ -10,6 +10,16 @@ function streamOf(chunks: Uint8Array[]): ReadableStream<Uint8Array> {
   });
 }
 
+function withType(contentType: string, bytes: number[]): HttpResponseLike {
+  return {
+    status: 200,
+    ok: true,
+    headers: { get: (name) => (name.toLowerCase() === 'content-type' ? contentType : null) },
+    body: streamOf([new Uint8Array(bytes)]),
+    text: async () => '',
+  };
+}
+
 function bodyless(text: string): HttpResponseLike {
   return {
     status: 200,
@@ -110,13 +120,6 @@ describe('readCapped', () => {
   });
 
   it('decodes with the Content-Type charset, falling back to UTF-8 on unknown labels', async () => {
-    const withType = (contentType: string, bytes: number[]): HttpResponseLike => ({
-      status: 200,
-      ok: true,
-      headers: { get: (name) => (name.toLowerCase() === 'content-type' ? contentType : null) },
-      body: streamOf([new Uint8Array(bytes)]),
-      text: async () => '',
-    });
     // "Привет" in windows-1251.
     const cp1251 = [0xcf, 0xf0, 0xe8, 0xe2, 0xe5, 0xf2];
     await expect(
