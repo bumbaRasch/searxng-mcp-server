@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`include_domains` / `exclude_domains`** on `search` (incl. batch) and every `*_search` tool — host or subdomain match, applied after projection and before the `max_results` cut and ref minting.
+
 ### Changed
 
 - **Release workflow can be re-run** — `release.yml` skips `npm publish` when the version is already on npm, waits up to 10 min for npm to make the new version visible before publishing to the MCP Registry (v1.1.0 failed because the registry step ran too early), and skips creating the GitHub Release when one already exists.

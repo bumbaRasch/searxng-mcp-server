@@ -2,6 +2,8 @@ import * as z from 'zod/v4';
 import {
   detailArg,
   enginesArg,
+  excludeDomainsArg,
+  includeDomainsArg,
   languageArg,
   maxResultsArg,
   minScoreArg,
@@ -39,6 +41,8 @@ export const searchInput = z
       .describe(
         'Reorder results with a heuristic rerank (query/title overlap, freshness, configured domain boosts) on top of the instance ranking.',
       ),
+    include_domains: includeDomainsArg,
+    exclude_domains: excludeDomainsArg,
     detail: detailArg,
   })
   .superRefine((input, ctx) => {

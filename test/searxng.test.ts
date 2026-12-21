@@ -293,6 +293,25 @@ describe('min_score pre-slice filter', () => {
     ]);
   });
 
+  it('applies include/exclude domains (host or subdomain) before the max_results slice', () => {
+    const domains = {
+      includeDomains: ['h.test', 'm.test', 'u.test'],
+      excludeDomains: ['u.test'],
+    };
+    const raw2 = {
+      ...raw,
+      results: [...raw.results, { title: 'sub', url: 'https://a.h.test/x', content: 'c' }],
+    };
+    expect(
+      mapSearchResponse(raw2, 2, undefined, domains).results.map((result) => result.title),
+    ).toEqual(['high', 'mid']);
+    expect(
+      mapSearchResponse(raw2, 10, undefined, { includeDomains: ['h.test'] }).results.map(
+        (result) => result.title,
+      ),
+    ).toEqual(['high', 'sub']);
+  });
+
   it('keeps everything when min_score is absent', () => {
     expect(mapSearchResponse(raw, 10).results).toHaveLength(4);
   });

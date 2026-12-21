@@ -133,7 +133,11 @@ leaks the string `'None'` for missing dates) and durations through
 A category may also declare an optional `rank(query, results, { boostDomains })`
 hook; when set, `runCategorySearch` projects the whole page, ranks it, and only
 then slices to `max_results` (`code_search` uses it to reuse `src/rerank.ts`).
-The shared order for ranked results is min_score → rerank → `max_results`
+`include_domains`/`exclude_domains` (shared atoms in `categories/shared.ts`,
+host match = exact or subdomain, same rule as the rerank domain boost) filter
+after projection through the `keep` seam of `buildCategoryEnvelope`, so they
+run before the slice and before refs are minted.
+The shared order for ranked results is min_score/domains → rerank → `max_results`
 slice → citation refs minted for delivered results only. `search` (and
 `search_and_fetch`, batch `queries`, `deep_search`) ranks the whole page the
 same way; before this, rerank only reordered the already-cut results.
